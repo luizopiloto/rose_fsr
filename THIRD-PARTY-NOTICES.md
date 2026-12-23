@@ -14,13 +14,22 @@ arquivos).
 | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) JP e SC | SIL OFL 1.1 | texto em japonês e chinês (subconjuntos) |
 | O mascote e o ícone | **fora da MIT** (veja abaixo) | identidade visual |
 
+## Crates Rust embutidos nos binários
+
+Os executáveis do release embutem o código dos crates de que dependem (egui,
+winit, ash, …), quase todos sob MIT, Apache-2.0 ou similares, e a GUI embute
+as fontes padrão do egui (Hack, Ubuntu Light, Noto Emoji). A lista completa
+e os textos das licenças vão no pacote do release, em
+`licenses/THIRD-PARTY-LICENSES.txt`, gerado por
+`tools/third_party_licenses.py`.
+
 ## Fontes: SIL Open Font License 1.1
 
 Em `crates/gui/assets/fonts/`, recortadas para os caracteres que a interface
 usa (`crates/gui/tools/subset_fonts.py`). O texto completo da licença e os
 avisos de copyright ficam ao lado das fontes, em
-[`crates/gui/assets/fonts/OFL.txt`](crates/gui/assets/fonts/OFL.txt), como a
-OFL exige.
+[`crates/gui/assets/fonts/OFL.txt`](crates/gui/assets/fonts/OFL.txt) (no
+pacote do release, `licenses/OFL.txt`), como a OFL exige.
 
 - Copyright 2016 The Fredoka Project Authors
 - Copyright 2017 The Barlow Project Authors
