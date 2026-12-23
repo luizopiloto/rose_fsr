@@ -1,0 +1,77 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Por bloco de 8x8 texels do fluxo fino: o vetor da superfície mais próxima
+// e o da mais distante, entre os vetores consistentes (as duas pontas caem
+// na mesma profundidade). O quadro gerado usa o primeiro para manter objetos
+// da frente inteiros e o segundo para preencher o fundo que aparece.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevC;
+layout(set = 0, binding = 1) uniform sampler2D curC;
+layout(set = 0, binding = 2) uniform sampler2D flow;
+layout(set = 0, binding = 3, rgba32f) uniform writeonly image2D dst; // [frente | fundo]
+layout(set = 0, binding = 8) uniform sampler2D prevZ;
+layout(set = 0, binding = 9) uniform sampler2D curZ;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// out_size: blocos   in_size: tamanho do fluxo   f.y: fluxo -> pixels cheios
+// f.w: limiar de cor (as duas pontas têm que casar: vetor de verdade)
+
+const float CONSIST = 0.1;
+
+// Um grupo (8x8) por bloco: cada thread avalia um texel e a redução em
+// memória compartilhada escolhe a frente (maior W) e o fundo (menor W);
+// empate fica com o texel de menor índice, como no laço em série.
+shared float sw[64];
+shared vec2 sd[64];
+shared int si[64];
+shared float bw[64];
+shared vec2 bd[64];
+shared int bi[64];
+
+void main() {
+    ivec2 t = ivec2(gl_WorkGroupID.xy);
+    ivec2 tiles = pc.out_size / 8;
+    int li = int(gl_LocalInvocationIndex);
+    ivec2 q = t * 8 + ivec2(gl_LocalInvocationID.xy);
+    float wfv = -1.0, wbv = 1e30;
+    vec2 d = vec2(0.0);
+    if (all(lessThan(q, pc.in_size))) {
+        d = texelFetch(flow, q, 0).xy * pc.f.y;
+        vec2 m = (vec2(q) + 0.5) * pc.f.y;
+        float wa = W(prevZ, m + d);
+        float wc = W(curZ, m - d);
+        if (rel(wa, wc) <= CONSIST) {
+            vec2 sz = vec2(textureSize(prevC, 0));
+            vec3 ca = texture(prevC, (m + d) / sz).rgb;
+            vec3 cc = texture(curC, (m - d) / sz).rgb;
+            vec3 df = abs(ca - cc);
+            if (max(df.x, max(df.y, df.z)) <= pc.f.w) {
+                float w = 0.5 * (wa + wc);
+                wfv = w;
+                wbv = w;
+            }
+        }
+    }
+    sw[li] = wfv; sd[li] = d; si[li] = li;
+    bw[li] = wbv; bd[li] = d; bi[li] = li;
+    barrier();
+    for (int s = 32; s > 0; s >>= 1) {
+        if (li < s) {
+            int o = li + s;
+            if (sw[o] > sw[li] || (sw[o] == sw[li] && si[o] < si[li])) {
+                sw[li] = sw[o]; sd[li] = sd[o]; si[li] = si[o];
+            }
+            if (bw[o] < bw[li] || (bw[o] == bw[li] && bi[o] < bi[li])) {
+                bw[li] = bw[o]; bd[li] = bd[o]; bi[li] = bi[o];
+            }
+        }
+        barrier();
+    }
+    if (li == 0) {
+        float wf = sw[0], wb = bw[0];
+        vec2 vf = wf >= 0.0 ? sd[0] : vec2(0.0);
+        vec2 vb = wb < 1e29 ? bd[0] : vec2(0.0);
+        imageStore(dst, t, vec4(vf, max(wf, 0.0), wf >= 0.0 ? 1.0 : 0.0));
+        imageStore(dst, t + ivec2(tiles.x, 0), vec4(vb, wb < 1e29 ? wb : 0.0, wb < 1e29 ? 1.0 : 0.0));
+    }
+}

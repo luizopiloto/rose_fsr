@@ -1,0 +1,80 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Uma iteração de Gauss-Newton robusto (Cauchy) da câmera: cada thread pega
+// um ponto da grade do fluxo (anterior x+d, atual x-d, profundidade do
+// anterior), calcula resíduo e jacobiano em relação a uma rotação pequena à
+// esquerda e à translação, e o grupo soma JᵀWJ, JᵀWr e contadores.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;
+layout(set = 0, binding = 1) uniform sampler2D prevZ;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) readonly buffer State { CamState s; } st;
+layout(set = 0, binding = 6, std430) writeonly buffer Part { float v[]; } part;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// in_size: tamanho do fluxo   i.x: passo da grade   i.y: pontos por linha   i.z: total
+// f.x: escala do robusto (pixels)   f.y: fluxo -> pixels cheios   j.y: prof. invertida
+
+const int NV = 30; // 21 (JᵀWJ) + 6 (JᵀWr) + pontos + concordantes + peso
+shared float sh[NV * 256];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint s = gl_GlobalInvocationID.x;
+    float acc[NV];
+    for (int k = 0; k < NV; ++k) acc[k] = 0.0;
+    vec2 size = vec2(textureSize(prevZ, 0));
+    camSetup(st.s, size);
+    if (int(s) < pc.i.z) {
+        ivec2 gq = ivec2(int(s) % pc.i.y, int(s) / pc.i.y) * pc.i.x + pc.i.x / 2;
+        if (all(lessThan(gq, pc.in_size))) {
+            vec2 d = texelFetch(flow, gq, 0).xy * pc.f.y;
+            vec2 x = (vec2(gq) + 0.5) * pc.f.y;
+            vec2 pa = x + d;
+            vec2 pb = x - d;
+            if (all(greaterThanEqual(pa, vec2(0.0))) && all(lessThan(pa, size))
+                && all(greaterThanEqual(pb, vec2(0.0))) && all(lessThan(pb, size))) {
+                float w = W(prevZ, pa);
+                mat3 r = camR(st.s);
+                vec3 rm = r * ray(pa);
+                vec3 q = rm + st.s.tv.xyz * w;
+                if (q.z > 1e-4) {
+                    float iz = 1.0 / q.z;
+                    vec2 res = q.xy * iz - (pb - camC) / camF; // coordenadas normalizadas
+                    float e = length(res) * camF;
+                    float sig = pc.f.x;
+                    float wt = 1.0 / (1.0 + (e * e) / (sig * sig));
+                    // dQ/d(δ, T): [ -skew(rm) | w·I ]
+                    float a0[6] = float[6](0.0, rm.z, -rm.y, w, 0.0, 0.0);
+                    float a1[6] = float[6](-rm.z, 0.0, rm.x, 0.0, w, 0.0);
+                    float a2[6] = float[6](rm.y, -rm.x, 0.0, 0.0, 0.0, w);
+                    float j0[6];
+                    float j1[6];
+                    for (int k = 0; k < 6; ++k) {
+                        j0[k] = iz * a0[k] - q.x * iz * iz * a2[k];
+                        j1[k] = iz * a1[k] - q.y * iz * iz * a2[k];
+                    }
+                    int n = 0;
+                    for (int a = 0; a < 6; ++a) {
+                        for (int b = a; b < 6; ++b) {
+                            acc[n++] = wt * (j0[a] * j0[b] + j1[a] * j1[b]);
+                        }
+                        acc[21 + a] = wt * (j0[a] * res.x + j1[a] * res.y);
+                    }
+                    acc[27] = 1.0;
+                    acc[28] = e < 3.0 ? 1.0 : 0.0;
+                    acc[29] = wt;
+                }
+            }
+        }
+    }
+    for (int k = 0; k < NV; ++k) sh[k * 256 + lid] = acc[k];
+    barrier();
+    for (uint o = 128; o > 0; o >>= 1) {
+        if (lid < o) {
+            for (int k = 0; k < NV; ++k) sh[k * 256 + lid] += sh[k * 256 + lid + o];
+        }
+        barrier();
+    }
+    if (lid < NV) part.v[gl_WorkGroupID.x * NV + lid] = sh[lid * 256];
+}

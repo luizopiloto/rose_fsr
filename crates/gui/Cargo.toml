@@ -1,0 +1,22 @@
+[package]
+name = "rose-fsr-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rose-fsr-gui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Ícone da janela no Wayland (xdg-toplevel-icon-v1), na conexão do winit.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+winit = { version = "0.30", default-features = false, features = ["wayland"] }
+raw-window-handle = "0.6"

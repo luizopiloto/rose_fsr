@@ -1,0 +1,70 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Custo fotométrico das 3 câmeras candidatas da previsão, no nível 1/16:
+// cada pixel do quadro atual, com a profundidade dele, é projetado no
+// anterior por cada câmera e o custo é a diferença de luminância (robusta).
+// Não depende do fluxo, então escolhe bem nos giros rápidos em que a busca
+// se perde. campred.comp soma as parciais e fica com a menor.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 2) uniform sampler2D curZ;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) readonly buffer State { CamState s; vec4 cand[12]; } st;
+layout(set = 0, binding = 6, std430) writeonly buffer Part { float v[]; } part;
+layout(set = 0, binding = 14) uniform sampler2D prevL3;
+layout(set = 0, binding = 15) uniform sampler2D curL3;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// in_size: tamanho do nível   f.x: escala do robusto (luminância 0..1)
+// j.y: prof. invertida
+
+const int NV = 30; // parciais no formato de camacc.comp; usa 4
+const int NU = 4;
+shared float sh[NU * 256];
+
+float rho(float r, float c) { return log(1.0 + (r * r) / (c * c)); }
+
+float lumP(vec2 u) { return texture(prevL3, u).r; }
+float lumC(ivec2 p) { return texelFetch(curL3, p, 0).r; }
+
+// Ponto do atual -> anterior pela câmera (r, t) (movimento anterior -> atual).
+// Retorna (pixel cheio no anterior, z).
+vec3 toPrev(mat3 r, vec3 t, vec2 x, float w) {
+    vec3 q = transpose(r) * (ray(x) - t * w);
+    if (q.z < 1e-4) return vec3(0.0, 0.0, -1.0);
+    return vec3(q.xy / q.z * camF + camC, q.z);
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint s = gl_GlobalInvocationID.x;
+    float acc[NU] = float[NU](0.0, 0.0, 0.0, 0.0);
+    vec2 size = vec2(textureSize(curZ, 0));
+    camSetup(st.s, size);
+    ivec2 ls = pc.in_size;
+    float c = pc.f.x;
+    if (int(s) < ls.x * ls.y) {
+        ivec2 p = ivec2(int(s) % ls.x, int(s) / ls.x);
+        vec2 x = (vec2(p) + 0.5) * (size.x / float(ls.x));
+        float w = W(curZ, x);
+        float ic = lumC(p);
+        // Fora da imagem conta como erro grande: senão a candidata que
+        // empurra tudo para fora venceria.
+        float out_cost = rho(0.15, c);
+        for (int k = 0; k < 3; ++k) {
+            mat3 r = mat3(st.cand[4 * k].xyz, st.cand[4 * k + 1].xyz, st.cand[4 * k + 2].xyz);
+            vec3 u = toPrev(r, st.cand[4 * k + 3].xyz, x, w);
+            bool inb = u.z > 0.0 && all(greaterThanEqual(u.xy, vec2(0.0))) && all(lessThan(u.xy, size));
+            acc[k] = inb ? rho(lumP(u.xy / size) - ic, c) : out_cost;
+        }
+        acc[3] = 1.0;
+    }
+    for (int k = 0; k < NU; ++k) sh[k * 256 + lid] = acc[k];
+    barrier();
+    for (uint o = 128; o > 0; o >>= 1) {
+        if (lid < o) {
+            for (int k = 0; k < NU; ++k) sh[k * 256 + lid] += sh[k * 256 + lid + o];
+        }
+        barrier();
+    }
+    if (lid < NU) part.v[gl_WorkGroupID.x * NV + lid] = sh[lid * 256];
+}

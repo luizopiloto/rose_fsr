@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Escolhe o deslocamento global de menor custo (com refinamento sub-pixel).
+layout(local_size_x = 1, local_size_y = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D gcost;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst;
+#include "pc.glsl"
+// in_size: tamanho do nível grosso   i.x, i.y: alcance
+// Saída: (d.x, d.y) em pixels do nível grosso, largura do nível, confiança.
+
+float at(int x, int y) {
+    int nx = 2 * pc.i.x + 1;
+    return texelFetch(gcost, ivec2((y + pc.i.y) * nx + (x + pc.i.x), 0), 0).r;
+}
+
+float sub(float a, float b, float c) {
+    float den = a - 2.0 * b + c;
+    return den > 1e-6 ? clamp(0.5 * (a - c) / den, -0.5, 0.5) : 0.0;
+}
+
+void main() {
+    int rx = pc.i.x, ry = pc.i.y;
+    float best = 1e9;
+    ivec2 bd = ivec2(0);
+    for (int y = -ry; y <= ry; ++y) {
+        for (int x = -rx; x <= rx; ++x) {
+            // Desempate pelo menor deslocamento.
+            float c = at(x, y) * (1.0 + 0.002 * length(vec2(x, y)));
+            if (c < best) { best = c; bd = ivec2(x, y); }
+        }
+    }
+    vec2 d = vec2(bd);
+    if (abs(bd.x) < rx) d.x += sub(at(bd.x - 1, bd.y), at(bd.x, bd.y), at(bd.x + 1, bd.y));
+    if (abs(bd.y) < ry) d.y += sub(at(bd.x, bd.y - 1), at(bd.x, bd.y), at(bd.x, bd.y + 1));
+    float c0 = at(0, 0);
+    float conf = c0 > 1e-6 ? clamp(1.0 - at(bd.x, bd.y) / c0, 0.0, 1.0) : 0.0;
+    imageStore(dst, ivec2(0), vec4(d, float(pc.in_size.x), conf));
+}

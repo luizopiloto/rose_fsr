@@ -1,0 +1,112 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Previsão da câmera, antes da estimativa de movimento.
+//
+// i.x = 0 (1 thread): monta 3 candidatas: parada, a do quadro anterior (num
+//         giro a velocidade muda pouco; vale mesmo se não passou no critério
+//         de concordância: num giro rápido o fluxo falha, mas o ajuste cai
+//         perto, e a escolha fotométrica descarta se estiver errada) e uma
+//         rotação que leva o centro aonde a busca global diz.
+// i.x = 1 (1 thread): soma os custos fotométricos (camphoto.comp, i.x = 0) e
+//         põe a melhor no estado: ponto de partida do ajuste pelo fluxo.
+//         st.w = origem (0, 1, 2).
+// i.x = 2: campo de vetores previsto pela câmera do estado (fluxo simétrico
+//         do nível fino), candidato nos níveis grossos do me.comp. Só quando
+//         a escolhida foi a anterior: a do global é um giro puro, errado para
+//         o que está perto quando a câmera orbita o personagem, e na busca
+//         ela atrapalharia (o global já é candidato lá); fica só como ponto
+//         de partida do ajuste. Sem campo: NO_PRED (me.comp ignora).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 2) uniform sampler2D curZ;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) buffer State { CamState s; vec4 cand[12]; } st;
+layout(set = 0, binding = 6, std430) readonly buffer Part { float v[]; } part;
+layout(set = 0, binding = 11, std430) readonly buffer Prior { CamState s; } pri;
+layout(set = 0, binding = 12, rg16f) uniform writeonly image2D pred;
+layout(set = 0, binding = 13) uniform sampler2D globalV;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// out_size: fluxo fino   f.x: foco (pixels cheios)   f.y: fluxo -> pixels cheios
+// f.z: confiança mínima do global   i.y: grupos de camphoto (i.x = 1)
+
+const int NV = 30;
+const float NO_PRED = 30000.0; // cabe em half (máx. 65504)
+
+void putCand(int k, mat3 r, vec3 t) {
+    st.cand[4 * k] = vec4(r[0], 0.0);
+    st.cand[4 * k + 1] = vec4(r[1], 0.0);
+    st.cand[4 * k + 2] = vec4(r[2], 0.0);
+    st.cand[4 * k + 3] = vec4(t, 0.0);
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    vec2 size = vec2(textureSize(curZ, 0));
+    camF = pc.f.x;
+    camC = 0.5 * size;
+
+    if (pc.i.x == 0) {
+        if (g != ivec2(0)) return;
+        putCand(0, mat3(1.0), vec3(0.0));
+        // Sem ajuste no quadro anterior (st.z = iterações): repete a parada
+        // (custo igual, a parada vence).
+        if (pri.s.st.z > 0.5) putCand(1, camR(pri.s), pri.s.tv.xyz);
+        else putCand(1, mat3(1.0), vec3(0.0));
+        vec4 gv = texelFetch(globalV, ivec2(0), 0);
+        vec2 gd = gv.xy * (size.x / max(gv.z, 1.0)); // fluxo simétrico (pixels cheios)
+        mat3 r = mat3(1.0);
+        if (gv.w >= pc.f.z && dot(gd, gd) > 0.25) {
+            // O centro anterior vai para o centro + movimento (-2d): R·ẑ = n.
+            vec3 n = normalize(vec3(-2.0 * gd / camF, 1.0));
+            vec3 ax = cross(vec3(0.0, 0.0, 1.0), n);
+            float s = length(ax);
+            if (s > 1e-8) r = rodrigues(ax / s * atan(s, n.z));
+        }
+        putCand(2, r, vec3(0.0));
+        st.s.c0 = vec4(1.0, 0.0, 0.0, 0.0);
+        st.s.c1 = vec4(0.0, 1.0, 0.0, 0.0);
+        st.s.c2 = vec4(0.0, 0.0, 1.0, 0.0);
+        st.s.tv = vec4(0.0);
+        st.s.st = vec4(0.0, camF, 0.0, 0.0);
+        return;
+    }
+    if (pc.i.x == 1) {
+        if (g != ivec2(0)) return;
+        float c[3] = float[3](0.0, 0.0, 0.0);
+        for (int w = 0; w < pc.i.y; ++w) {
+            for (int k = 0; k < 3; ++k) c[k] += part.v[w * NV + k];
+        }
+        // Empate (anterior/global repetindo a parada): fica a de menor índice.
+        int best = 0;
+        for (int k = 1; k < 3; ++k) {
+            if (c[k] < c[best] * 0.999) best = k;
+        }
+        st.s.c0 = st.cand[4 * best];
+        st.s.c1 = st.cand[4 * best + 1];
+        st.s.c2 = st.cand[4 * best + 2];
+        st.s.tv = vec4(st.cand[4 * best + 3].xyz, 0.0);
+        st.s.st = vec4(0.0, camF, 0.0, float(best));
+        return;
+    }
+
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    if (st.s.st.w != 1.0) {
+        imageStore(pred, g, vec4(NO_PRED, 0.0, 0.0, 0.0));
+        return;
+    }
+    mat3 r = camR(st.s);
+    vec3 t = st.s.tv.xyz;
+    mat3 ri = transpose(r);
+    vec3 ti = -(ri * t);
+    // d no ponto médio m: anterior = m + d, atual = m - d. Ponto fixo com a
+    // profundidade do atual em m - d.
+    vec2 m = (vec2(g) + 0.5) * pc.f.y;
+    vec2 d = vec2(0.0);
+    for (int k = 0; k < 3; ++k) {
+        vec2 x = clamp(m - d, vec2(0.0), size - 1.0);
+        vec3 q = camFwd(ri, ti, x, W(curZ, x)); // atual -> anterior
+        if (q.z < 0.0) break;
+        d = 0.5 * (q.xy - x);
+    }
+    imageStore(pred, g, vec4(d / pc.f.y, 0.0, 0.0));
+}

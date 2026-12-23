@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/launcher", "crates/layer", "crates/gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["luizopiloto"]
+repository = "https://github.com/luizopiloto/rose_fsr"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"

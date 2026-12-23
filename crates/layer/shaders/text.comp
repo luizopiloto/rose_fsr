@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Máscara de texto do mundo (nomes de NPCs/jogadores) do quadro atual.
+//
+// late = cena completa; early = a mesma cena antes de partículas, glow e
+// nomes. Glow, fogo e partículas são aditivos: só clareiam (late >= early).
+// O texto dos nomes tem contorno escuro e preenchimento claro: perto dele a
+// diferença late - early tem valores negativos E positivos fortes.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D lateC;
+layout(set = 0, binding = 1) uniform sampler2D earlyC;
+layout(set = 0, binding = 3, r16f) uniform writeonly image2D dst;
+#include "pc.glsl"
+// i.x: 1 = canais R/B trocados
+
+const float NEG0 = 0.02, NEG1 = 0.04;
+const float POS0 = 0.07, POS1 = 0.13;
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    vec3 w = pc.i.x != 0 ? vec3(0.114, 0.587, 0.299) : vec3(0.299, 0.587, 0.114);
+    ivec2 mx = pc.out_size - 1;
+    float lo = 0.0, hi = 0.0;
+    // Janela 5x5 amostrada a cada 2 px (traços de texto têm 1-3 px).
+    for (int dy = -2; dy <= 2; dy += 2) {
+        for (int dx = -2; dx <= 2; dx += 2) {
+            ivec2 p = clamp(g + ivec2(dx, dy), ivec2(0), mx);
+            float d = dot(texelFetch(lateC, p, 0).rgb - texelFetch(earlyC, p, 0).rgb, w);
+            lo = min(lo, d);
+            hi = max(hi, d);
+        }
+    }
+    float m = smoothstep(NEG0, NEG1, -lo) * smoothstep(POS0, POS1, hi);
+    imageStore(dst, g, vec4(m));
+}

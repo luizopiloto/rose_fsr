@@ -1,0 +1,17 @@
+#version 450
+// Copia a profundidade da cena do jogo (amostra 0, se MSAA) para uma imagem
+// R32F nossa. Roda na fila do jogo, dentro do vkQueuePresentKHR dele.
+layout(local_size_x = 8, local_size_y = 8) in;
+#ifdef MS
+layout(set = 0, binding = 0) uniform sampler2DMS depthIn;
+#else
+layout(set = 0, binding = 0) uniform sampler2D depthIn;
+#endif
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D dst;
+layout(push_constant) uniform PC { ivec2 size; } pc;
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    imageStore(dst, g, vec4(texelFetch(depthIn, g, 0).r));
+}

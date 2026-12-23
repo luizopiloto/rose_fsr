@@ -1,0 +1,86 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Soma as parciais de camacc.comp, resolve o sistema 6x6 (Levenberg-
+// Marquardt, Cholesky) e atualiza a câmera. Na última iteração decide se a
+// estimativa vale: fração mínima de pontos que concordam (< 3 px).
+layout(local_size_x = 64) in;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) buffer State { CamState s; } st;
+layout(set = 0, binding = 6, std430) readonly buffer Part { float v[]; } part;
+#include "pc.glsl"
+// i.x: grupos de camacc   i.y: 1 = última iteração   f.x: fração mínima
+
+const int NV = 30;
+shared float tot[NV];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    if (lid < NV) {
+        float a = 0.0;
+        for (int g = 0; g < pc.i.x; ++g) a += part.v[g * NV + int(lid)];
+        tot[lid] = a;
+    }
+    barrier();
+    if (lid != 0) return;
+
+    float h[6][6];
+    float g[6];
+    int n = 0;
+    for (int a = 0; a < 6; ++a) {
+        for (int b = a; b < 6; ++b) {
+            h[a][b] = tot[n];
+            h[b][a] = tot[n];
+            ++n;
+        }
+        g[a] = tot[21 + a];
+    }
+    float tr = 0.0;
+    for (int a = 0; a < 6; ++a) tr += h[a][a];
+    // Marquardt (proporcional à diagonal): a translação tem escala ~w (0,05)
+    // perto da rotação; amortecer pelo traço a congelava e a câmera orbitando
+    // o personagem (giro + translação lateral) convergia devagar demais.
+    for (int a = 0; a < 6; ++a) h[a][a] += 1e-3 * h[a][a] + 1e-7 * tr / 6.0 + 1e-12;
+    // Cholesky: h = L·Lᵀ (L no triângulo inferior de h)
+    bool ok = tot[27] > 64.0;
+    for (int j = 0; j < 6 && ok; ++j) {
+        float sum = h[j][j];
+        for (int k = 0; k < j; ++k) sum -= h[j][k] * h[j][k];
+        if (!(sum > 0.0)) { ok = false; break; }
+        float ljj = sqrt(sum);
+        h[j][j] = ljj;
+        for (int i = j + 1; i < 6; ++i) {
+            float s2 = h[i][j];
+            for (int k = 0; k < j; ++k) s2 -= h[i][k] * h[j][k];
+            h[i][j] = s2 / ljj;
+        }
+    }
+    float dx[6];
+    if (ok) {
+        // L·y = -g ; Lᵀ·dx = y
+        float y[6];
+        for (int i = 0; i < 6; ++i) {
+            float s2 = -g[i];
+            for (int k = 0; k < i; ++k) s2 -= h[i][k] * y[k];
+            y[i] = s2 / h[i][i];
+        }
+        for (int i = 5; i >= 0; --i) {
+            float s2 = y[i];
+            for (int k = i + 1; k < 6; ++k) s2 -= h[k][i] * dx[k];
+            dx[i] = s2 / h[i][i];
+        }
+        for (int i = 0; i < 6; ++i) ok = ok && !isnan(dx[i]) && !isinf(dx[i]);
+    }
+    if (ok) {
+        mat3 r = rodrigues(vec3(dx[0], dx[1], dx[2])) * camR(st.s);
+        st.s.c0.xyz = r[0];
+        st.s.c1.xyz = r[1];
+        st.s.c2.xyz = r[2];
+        st.s.tv.xyz += vec3(dx[3], dx[4], dx[5]);
+    }
+    st.s.st.z += 1.0;
+    if (pc.i.y != 0) {
+        float frac = tot[28] / max(tot[27], 1.0);
+        st.s.st.x = frac;
+        st.s.tv.w = (ok && tot[27] > 1000.0 && frac >= pc.f.x) ? 1.0 : 0.0;
+    }
+}

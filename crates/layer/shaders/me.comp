@@ -1,0 +1,205 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Estimativa de movimento simétrica num nível da pirâmide.
+//
+// Para cada pixel x do quadro intermediário (t = 0.5) procura d tal que
+// prev(x + d) ≈ cur(x - d). O deslocamento total prev -> cur é -2d.
+// Candidatos: zero, os 9 vizinhos do nível grosso (x2) e uma busca em
+// grade em torno do melhor deles. Custo = SAD do patch + penalidades.
+//
+// O SAD é dividido pelo contraste local do patch: em cenas escuras ou de
+// textura suave as diferenças absolutas são pequenas, e sem normalizar as
+// penalidades (pesos fixos) venceriam o casamento verdadeiro.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevL;
+layout(set = 0, binding = 1) uniform sampler2D curL;
+layout(set = 0, binding = 2) uniform sampler2D coarse; // fluxo do nível grosso (xy em pixels dele)
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outFlow;
+// Movimento global: (d.x, d.y) em pixels do nível mais grosso, largura dele.
+layout(set = 0, binding = 7) uniform sampler2D globalV;
+// Câmera prevista (campred.comp): fluxo simétrico do nível fino, por pixel.
+layout(set = 0, binding = 5) uniform sampler2D camPred;
+#include "pc.glsl"
+// f.x: passo da busca (pixels do nível)   f.y: peso de suavidade (desvio da predição)
+// f.z: peso de movimento zero             f.w: espaçamento das amostras do patch
+// i.x: raio da busca  i.y: 1 = tem nível grosso  i.z: raio do patch (em amostras)
+// i.w: 1 = pixel parado (3x3 igual nos dois quadros) só herda a predição
+// j.x: 1 = candidato da câmera prevista
+
+// Pesos em unidades de "contraste local".
+const float STATIC_PENALTY = 1.0;
+const float CONTRAST_EPS = 0.008;
+
+vec2 inv;
+vec2 gc;
+vec2 pred;
+float norm;   // 1 / (contraste do patch + eps)
+float tau;    // abaixo disto a mudança numa ponta conta como "parada"
+
+float cost(vec2 d, bool smooth_term) {
+    int pr = pc.i.z;
+    float s = 0.0;
+    // Centro do patch: as duas pontas, reaproveitadas no teste de parada.
+    float p1 = 0.0, c2 = 0.0;
+    for (int y = -pr; y <= pr; ++y) {
+        for (int x = -pr; x <= pr; ++x) {
+            vec2 o = vec2(x, y) * pc.f.w;
+            float a = texture(prevL, (gc + d + o) * inv).r;
+            float b = texture(curL, (gc - d + o) * inv).r;
+            if (x == 0 && y == 0) { p1 = a; c2 = b; }
+            s += abs(a - b);
+        }
+    }
+    float n = float((2 * pr + 1) * (2 * pr + 1));
+    // O candidato global também não paga suavidade: ele existe justamente
+    // para escapar de uma predição errada.
+    // No nível mais grosso a predição é zero: a suavidade vira uma atração
+    // para "parado", que protege objetos quase parados na tela (personagem,
+    // NPCs) quando a câmera gira; o fundo escapa pelo candidato global.
+    float smooth_w = smooth_term ? pc.f.y : 0.0;
+    // Penalidade de movimento limitada: desempata em áreas lisas, mas não
+    // cresce com o tamanho do movimento (giros rápidos da câmera).
+    float c = s / n * norm + smooth_w * length(d - pred) + pc.f.z * min(length(d), 2.0);
+    // Um movimento real faz a região de origem/destino mudar entre os quadros.
+    // Se as duas pontas estão paradas (ex.: áreas lisas), o casamento é falso.
+    if (dot(d, d) > 0.0625) {
+        vec2 u1 = (gc + d) * inv;
+        vec2 u2 = (gc - d) * inv;
+        float ch = abs(p1 - texture(curL, u1).r)
+                 + abs(texture(prevL, u2).r - c2);
+        c += STATIC_PENALTY * (1.0 - smoothstep(0.0, tau, ch));
+    }
+    return c;
+}
+
+float median9(float v[9]) {
+    // Ordenação por inserção (9 elementos).
+    for (int a = 1; a < 9; ++a) {
+        float k = v[a];
+        int b = a - 1;
+        while (b >= 0 && v[b] > k) {
+            v[b + 1] = v[b];
+            --b;
+        }
+        v[b + 1] = k;
+    }
+    return v[4];
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    inv = 1.0 / vec2(pc.out_size);
+    gc = vec2(g) + 0.5;
+    pred = vec2(0.0);
+
+    vec2 cands[9];
+    bool has_coarse = pc.i.y != 0;
+    if (has_coarse) {
+        ivec2 cg = g / 2;
+        float xs[9];
+        float ys[9];
+        int k = 0;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec2 p = clamp(cg + ivec2(x, y), ivec2(0), pc.in_size - 1);
+                vec2 c = texelFetch(coarse, p, 0).xy * 2.0;
+                cands[k] = c;
+                xs[k] = c.x;
+                ys[k] = c.y;
+                ++k;
+            }
+        }
+        pred = vec2(median9(xs), median9(ys));
+    }
+
+    // Contraste local: desvio médio absoluto da média dos dois quadros no patch.
+    {
+        int pr = pc.i.z;
+        float v[25];
+        float m = 0.0;
+        int k = 0;
+        for (int y = -pr; y <= pr; ++y) {
+            for (int x = -pr; x <= pr; ++x) {
+                vec2 u = (gc + vec2(x, y) * pc.f.w) * inv;
+                float a = 0.5 * (texture(prevL, u).r + texture(curL, u).r);
+                v[k++] = a;
+                m += a;
+            }
+        }
+        m /= float(k);
+        float dev = 0.0;
+        for (int j = 0; j < k; ++j) dev += abs(v[j] - m);
+        float sigma = dev / float(k);
+        norm = 1.0 / (sigma + CONTRAST_EPS);
+        tau = 0.5 * (sigma + CONTRAST_EPS);
+    }
+
+    if (pc.i.w != 0 && has_coarse) {
+        float ch = 0.0;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                vec2 u = (gc + vec2(x, y)) * inv;
+                ch = max(ch, abs(texture(prevL, u).r - texture(curL, u).r));
+            }
+        }
+        if (ch < 0.004) {
+            imageStore(outFlow, g, vec4(pred, 0.0, 0.0));
+            return;
+        }
+    }
+
+    vec2 best = vec2(0.0);
+    float bc = cost(best, true);
+    if (has_coarse) {
+        // Testa a predição e os vizinhos grossos, pulando repetidos (comum em áreas lisas).
+        vec2 tested[10];
+        int nt = 1;
+        tested[0] = vec2(0.0);
+        for (int k = -1; k < 9; ++k) {
+            vec2 c = k < 0 ? pred : cands[k];
+            bool dup = false;
+            for (int j = 0; j < nt; ++j) {
+                if (all(lessThan(abs(c - tested[j]), vec2(1e-3)))) { dup = true; break; }
+            }
+            if (dup) continue;
+            tested[nt++] = c;
+            float cc = cost(c, true);
+            if (cc < bc) { bc = cc; best = c; }
+        }
+    }
+    {
+        vec4 gv = texelFetch(globalV, ivec2(0), 0);
+        vec2 gl = gv.xy * (float(pc.out_size.x) / max(gv.z, 1.0));
+        if (dot(gl, gl) > 0.25) {
+            float cc = cost(gl, false);
+            if (cc < bc) { bc = cc; best = gl; }
+        }
+    }
+    if (pc.j.x != 0) {
+        // Como o global, não paga suavidade: serve para escapar de uma
+        // predição errada nos giros rápidos.
+        // texelFetch: a interpolação misturaria o marcador NO_PRED (30000).
+        ivec2 ps = textureSize(camPred, 0);
+        ivec2 pp = clamp(ivec2(gc * vec2(ps) * inv), ivec2(0), ps - 1);
+        vec2 cp = texelFetch(camPred, pp, 0).xy;
+        bool has = cp.x < 20000.0;
+        cp *= float(pc.out_size.x) / float(ps.x);
+        if (has && dot(cp - best, cp - best) > 0.25) {
+            float cc = cost(cp, false);
+            if (cc < bc) { bc = cc; best = cp; }
+        }
+    }
+
+    vec2 center = best;
+    int r = pc.i.x;
+    for (int y = -r; y <= r; ++y) {
+        for (int x = -r; x <= r; ++x) {
+            if (x == 0 && y == 0) continue;
+            vec2 d = center + vec2(x, y) * pc.f.x;
+            float c = cost(d, true);
+            if (c < bc) { bc = c; best = d; }
+        }
+    }
+    imageStore(outFlow, g, vec4(best, 0.0, 0.0));
+}

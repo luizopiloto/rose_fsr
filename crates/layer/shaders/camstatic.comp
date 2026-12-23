@@ -1,0 +1,98 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Máscara do que é cenário estático (segue a câmera): cada pixel de um
+// quadro é levado ao outro pela câmera; se lá está a mesma superfície (mesma
+// profundidade e cor), é estático. Se algo mais perto cobre o ponto no outro
+// quadro, não dá para saber: conta como estático. Senão (no outro quadro há
+// algo mais longe ou diferente), o objeto se moveu sozinho.
+//
+// "Mesma superfície" sozinho engana com objetos que acompanham a câmera (o
+// personagem correndo com ela atrás): levado pela câmera, um pixel do corpo
+// cai em outra parte do mesmo corpo, mesma profundidade e cor parecida. Por
+// isso, se o vetor do fluxo explica a cor (bloco 3x3) bem melhor que a
+// câmera, o pixel se move sozinho. Exigir só que o fluxo concorde com a
+// câmera jogava fora a câmera onde o fluxo erra (giros, bordas).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;
+layout(set = 0, binding = 1) uniform sampler2D prevZ;
+layout(set = 0, binding = 2) uniform sampler2D curZ;
+layout(set = 0, binding = 3) uniform sampler2D prevC;
+layout(set = 0, binding = 4) uniform sampler2D curC;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) readonly buffer State { CamState s; } st;
+layout(set = 0, binding = 7, r16f) uniform writeonly image2D statP;
+layout(set = 0, binding = 8, r16f) uniform writeonly image2D statC;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// i.x: 0 = pixels do anterior (para o atual), 1 = do atual (para o anterior)
+// f.x: diferença relativa de profundidade "mesma superfície"   f.y: limiar de cor
+// f.z: fluxo -> pixels cheios   f.w: distância (pixels) a partir da qual
+// fluxo e câmera são hipóteses diferentes
+
+float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
+
+// Menor diferença relativa entre a profundidade prevista e os 4 vizinhos.
+float zDiff(sampler2D z, vec2 p, float wp) {
+    ivec2 sz = textureSize(z, 0);
+    ivec2 b = ivec2(floor(p - 0.5));
+    float best = 1e9;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 q = clamp(b + ivec2(k & 1, k >> 1), ivec2(0), sz - 1);
+        best = min(best, rel(W(z, vec2(q) + 0.5), wp));
+    }
+    return best;
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    vec2 size = vec2(pc.out_size);
+    camSetup(st.s, size);
+    vec2 x = vec2(g) + 0.5;
+    bool fromPrev = pc.i.x == 0;
+    mat3 r = camR(st.s);
+    vec3 t = st.s.tv.xyz;
+    if (!fromPrev) {
+        r = transpose(r);
+        t = -(r * t);
+    }
+    float w = fromPrev ? W(prevZ, x) : W(curZ, x);
+    vec3 q = camFwd(r, t, x, w);
+    bool stat = true;
+    if (q.z >= 0.0 && all(greaterThanEqual(q.xy, vec2(0.0))) && all(lessThan(q.xy, size))) {
+        float dz = fromPrev ? zDiff(curZ, q.xy, q.z) : zDiff(prevZ, q.xy, q.z);
+        float wo = fromPrev ? W(curZ, q.xy) : W(prevZ, q.xy);
+        vec3 co = fromPrev ? texture(curC, q.xy / size).rgb : texture(prevC, q.xy / size).rgb;
+        vec3 cs = fromPrev ? texelFetch(prevC, g, 0).rgb : texelFetch(curC, g, 0).rgb;
+        bool same = dz < pc.f.x && max3(abs(co - cs)) < pc.f.y;
+        bool covered = wo > q.z * (1.0 + pc.f.x);
+        if (same || covered) {
+            // O fluxo explica a cor deste pixel bem melhor que a câmera?
+            // Vale também para "coberto": levado pela câmera, um pixel de
+            // quem a acompanha cai atrás de outra parte do mesmo corpo.
+            // (bloco 3x3 a cada 2 px). Então ele se move sozinho.
+            ivec2 fs = textureSize(flow, 0);
+            vec2 d = texelFetch(flow, clamp(ivec2(x / pc.f.z), ivec2(0), fs - 1), 0).xy * pc.f.z;
+            vec2 pf = fromPrev ? x - 2.0 * d : x + 2.0 * d; // contraparte pelo fluxo
+            if (distance(pf, q.xy) > pc.f.w) {
+                float cc = 0.0;
+                float cf = 0.0;
+                for (int k = 0; k < 9; ++k) {
+                    vec2 o = 2.0 * vec2(k % 3 - 1, k / 3 - 1);
+                    vec3 a = fromPrev ? texture(prevC, (x + o) / size).rgb : texture(curC, (x + o) / size).rgb;
+                    vec3 bc = fromPrev ? texture(curC, (q.xy + o) / size).rgb : texture(prevC, (q.xy + o) / size).rgb;
+                    vec3 bf = fromPrev ? texture(curC, (pf + o) / size).rgb : texture(prevC, (pf + o) / size).rgb;
+                    cc += dot(abs(a - bc), vec3(1.0));
+                    cf += dot(abs(a - bf), vec3(1.0));
+                }
+                if (cf < 0.5 * cc - 9.0 * 3.0 * (4.0 / 255.0)) {
+                    same = false;
+                    covered = false;
+                }
+            }
+        }
+        stat = same || covered;
+    }
+    if (fromPrev) imageStore(statP, g, vec4(stat ? 1.0 : 0.0));
+    else imageStore(statC, g, vec4(stat ? 1.0 : 0.0));
+}

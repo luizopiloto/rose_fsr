@@ -1,0 +1,18 @@
+[package]
+name = "rose-fsr-layer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "rose_fsr_layer"
+crate-type = ["cdylib"]
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
+
+[dev-dependencies]
+# Só para o teste de replay (carrega libvulkan em tempo de execução).
+ash = { version = "0.38", default-features = false, features = ["std", "debug", "loaded"] }

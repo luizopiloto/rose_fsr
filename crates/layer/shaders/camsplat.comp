@@ -1,0 +1,45 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Projeta os pixels estáticos de um quadro real para o instante t pela
+// câmera e grava, em cada pixel de destino (2x2 em volta, para não abrir
+// buracos quando a superfície estica), a maior profundidade inversa: a
+// superfície mais perto. O quadro gerado depois volta de cada pixel ao
+// quadro real com essa profundidade (posição exata, cor bilinear).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 1) uniform sampler2D prevZ;
+layout(set = 0, binding = 2) uniform sampler2D curZ;
+#include "cam.glsl"
+layout(set = 0, binding = 5, std430) readonly buffer State { CamState s; } st;
+layout(set = 0, binding = 7, r16f) uniform readonly image2D statP;
+layout(set = 0, binding = 8, r16f) uniform readonly image2D statC;
+layout(set = 0, binding = 9, r32ui) uniform uimage2D zbA;
+layout(set = 0, binding = 10, r32ui) uniform uimage2D zbB;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// i.x: 0 = anterior -> t (zbA), 1 = atual -> t (zbB)   f.x: t
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    if (st.s.tv.w < 0.5) return;
+    bool fromPrev = pc.i.x == 0;
+    if ((fromPrev ? imageLoad(statP, g).r : imageLoad(statC, g).r) < 0.5) return;
+    vec2 size = vec2(pc.out_size);
+    camSetup(st.s, size);
+    mat3 ra, rb;
+    vec3 ta, tb;
+    camPoses(st.s, pc.f.x, ra, ta, rb, tb);
+    vec2 x = vec2(g) + 0.5;
+    float w = fromPrev ? W(prevZ, x) : W(curZ, x);
+    vec3 q = fromPrev ? camFwd(ra, ta, x, w) : camFwd(rb, tb, x, w);
+    if (q.z < 0.0) return;
+    // +1: positivo e diferente de 0 (vazio), inclusive o céu (w = 0).
+    uint v = floatBitsToUint(q.z + 1.0);
+    ivec2 b = ivec2(floor(q.xy - 0.5));
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = b + ivec2(k & 1, k >> 1);
+        if (any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, pc.out_size))) continue;
+        if (fromPrev) imageAtomicMax(zbA, o, v);
+        else imageAtomicMax(zbB, o, v);
+    }
+}

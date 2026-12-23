@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Movimento global (câmera): custo de cada deslocamento simétrico inteiro d
+// do nível mais grosso, somado sobre a imagem inteira. Um grupo por d.
+// Girar a câmera desloca o fundo inteiro; esse vetor entra como candidato em
+// todos os níveis, e recupera regiões onde a busca local se perdeu.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevL;
+layout(set = 0, binding = 1) uniform sampler2D curL;
+layout(set = 0, binding = 3, r32f) uniform writeonly image2D gcost;
+#include "pc.glsl"
+// in_size: tamanho do nível   i.x, i.y: alcance em x e y (pixels do nível)
+
+shared float part[64];
+
+void main() {
+    int rx = pc.i.x, ry = pc.i.y;
+    int idx = int(gl_WorkGroupID.x);
+    int nx = 2 * rx + 1;
+    if (idx >= nx * (2 * ry + 1)) return;
+    ivec2 d = ivec2(idx % nx - rx, idx / nx - ry);
+    ivec2 lo = ivec2(rx + 1, ry + 1);
+    ivec2 hi = pc.in_size - lo;
+    uint t = gl_LocalInvocationIndex;
+    float s = 0.0;
+    int n = 0;
+    for (int y = lo.y + int(t / 8u); y < hi.y; y += 8) {
+        for (int x = lo.x + int(t % 8u); x < hi.x; x += 8) {
+            ivec2 p = ivec2(x, y);
+            s += abs(texelFetch(prevL, p + d, 0).r - texelFetch(curL, p - d, 0).r);
+            ++n;
+        }
+    }
+    part[t] = s / max(float(n), 1.0);
+    barrier();
+    if (t == 0u) {
+        float total = 0.0;
+        for (int k = 0; k < 64; ++k) total += part[k];
+        imageStore(gcost, ivec2(idx, 0), vec4(total / 64.0));
+    }
+}

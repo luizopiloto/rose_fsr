@@ -1,0 +1,535 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Gera o quadro no instante t entre prev (t=0) e cur (t=1).
+//
+// Com o fluxo simétrico d (do quadro t=0.5), o conteúdo no pixel x no
+// instante t veio de prev(x + 2t·d) e vai para cur(x - 2(1-t)·d).
+// Pixels idênticos nos dois quadros (UI parada, HUD) são copiados direto.
+// Onde as duas amostras discordam (oclusão, fluxo errado), usa-se o quadro
+// real mais próximo em vez de inventar.
+//
+// O fluxo vem em blocos (meia resolução); nas bordas de objetos o vetor do
+// bloco pode ser o do fundo. Por isso cada pixel testa, em resolução cheia,
+// os vetores dos blocos vizinhos e fica com o que melhor casa as cores
+// (borda nítida em cabelo, texto, contornos).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevC;
+layout(set = 0, binding = 1) uniform sampler2D curC;
+layout(set = 0, binding = 2) uniform sampler2D flow; // fluxo do nível fino (1/4 da resolução)
+layout(set = 0, binding = 3, OUT_FMT) uniform writeonly image2D dst;
+// Modo B: quadro final atual (cena + interface); prevC/curC são só a cena.
+layout(set = 0, binding = 4) uniform sampler2D uiC;
+// Modo cedo: máscaras de texto do mundo (nomes) do quadro anterior e do atual.
+layout(set = 0, binding = 5) uniform sampler2D prevT;
+layout(set = 0, binding = 6) uniform sampler2D curT;
+// Movimento global (câmera): (d.x, d.y) em pixels do nível grosso, largura dele.
+layout(set = 0, binding = 7) uniform sampler2D globalV;
+// Profundidade da cena (R32F) do quadro anterior e do atual, e os vetores de
+// frente/fundo por bloco (tiles.comp: metade esquerda frente, direita fundo).
+layout(set = 0, binding = 8) uniform sampler2D prevZ;
+layout(set = 0, binding = 9) uniform sampler2D curZ;
+layout(set = 0, binding = 10) uniform sampler2D tiles;
+// Camada de brilho (j.z bit 1): prevC/curC são as cenas cedo (sem glow,
+// partículas e nomes) e estas, as completas. A camada (completa − cedo, com
+// sinal: brilho clareia, placas de loja e fumaça escurecem) é interpolada à
+// parte, com o vetor que melhor a casa entre o do
+// objeto mais perto da vizinhança, o do pixel e zero: o halo do cabelo anda
+// com o personagem, não com o fundo em que está pintado.
+layout(set = 0, binding = 11) uniform sampler2D prevF;
+layout(set = 0, binding = 12) uniform sampler2D curF;
+#include "pc.glsl"
+#include "depthfn.glsl"
+// Câmera reconstruída (cam.rs): estado, profundidade de cada quadro real
+// projetada para o instante t e máscaras de cenário estático.
+#include "cam.glsl"
+layout(set = 1, binding = 0, std430) readonly buffer CamBuf { CamState s; } cam;
+layout(set = 1, binding = 1, r32ui) uniform readonly uimage2D zbA;
+layout(set = 1, binding = 2, r32ui) uniform readonly uimage2D zbB;
+layout(set = 1, binding = 3, r16f) uniform readonly image2D statP;
+layout(set = 1, binding = 4, r16f) uniform readonly image2D statC;
+// f.x: t   f.y: escala fluxo -> pixels cheios   f.z: limiar "pixel parado"
+// f.w: limiar de discordância                  i.x: debug (0 off, 1 máscaras, 2 fluxo)
+// i.y: 1 = canais R/B trocados (só afeta as cores de debug)
+// i.z: 1 = modo B: compõe a interface do quadro atual por cima da cena gerada
+// j.x: 1 = profundidade válida nos dois quadros   j.y: profundidade invertida
+// j.w: 1 = câmera estimada neste quadro (vale se cam.s.tv.w também)
+// j.z: bit 1 = camada de brilho
+// i.w: 1 = máscaras de texto válidas: nomes não são interpolados (vêm do quadro
+//      atual) e amostras que caem em texto são trocadas pela do outro quadro
+
+float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
+vec3 dbg(vec3 c) { return pc.i.y != 0 ? c.bgr : c; }
+
+vec2 inv;
+vec2 x;
+float t;
+// Pontas que a base usou (px) e se usou as duas (camada de brilho).
+vec2 baseA;
+vec2 baseB;
+bool baseTwo = false;
+float resW = 0.0;  // profundidade inversa do que a câmera/fluxo amostrou
+int lostSide = 0;  // 1/2: superfície perdida do anterior/atual mostrada como está
+
+// Discordância das duas amostras com o vetor d, numa cruz centrada no pixel.
+float cost(vec2 d) {
+    vec2 ua = (x + 2.0 * t * d) * inv;
+    vec2 ub = (x - 2.0 * (1.0 - t) * d) * inv;
+    float e = 2.0 * max3(abs(texture(prevC, ua).rgb - texture(curC, ub).rgb));
+    const vec2 o[4] = vec2[4](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1));
+    for (int k = 0; k < 4; ++k) {
+        vec2 du = o[k] * inv;
+        e += max3(abs(texture(prevC, ua + du).rgb - texture(curC, ub + du).rgb));
+    }
+    return e / 6.0;
+}
+
+// Desempate: entre vetores que casam igualmente bem, o de menor movimento
+// (nomes e personagem andam pouco na tela quando a câmera gira em volta dele).
+const float SMALL_BIAS = 0.0004;
+// Diferença final - cena a partir da qual o pixel é interface.
+const float UI_T0 = 1.0 / 255.0;
+const float UI_T1 = 3.0 / 255.0;
+const int NC = 8;
+// Profundidade: diferença relativa abaixo da qual duas pontas são a mesma superfície.
+const float Z_SAME = 0.08;
+
+// Vetor de frente (maior w) ou de fundo (menor w) nos blocos em volta
+// (5x5 blocos de 16 px: faixas de fundo que aparecem podem ser largas).
+vec4 tileVec(bool front) {
+    ivec2 ts = textureSize(tiles, 0);
+    int tw = ts.x / 2;
+    ivec2 tc = ivec2(x / (8.0 * pc.f.y));
+    vec4 best = vec4(0.0);
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            ivec2 q = clamp(tc + ivec2(dx, dy), ivec2(0), ivec2(tw - 1, ts.y - 1));
+            vec4 v = texelFetch(tiles, q + ivec2(front ? 0 : tw, 0), 0);
+            if (v.w < 0.5) continue;
+            if (best.w < 0.5 || (front ? v.z > best.z : v.z < best.z)) best = v;
+        }
+    }
+    return best;
+}
+vec3 glowP(vec2 p) { vec2 u = p * inv; return texture(prevF, u).rgb - texture(prevC, u).rgb; }
+vec3 glowC(vec2 p) { vec2 u = p * inv; return texture(curF, u).rgb - texture(curC, u).rgb; }
+// Preferência por vetor pequeno na camada (por px, na soma das 5 amostras).
+const float GLOW_BIAS = 0.003;
+// Discordância da camada de brilho com o vetor v (cruz de 4 px).
+float glowCost(vec2 v) {
+    vec2 pa = x + 2.0 * t * v;
+    vec2 pb = x - 2.0 * (1.0 - t) * v;
+    float e = 0.0;
+    const vec2 o[5] = vec2[5](vec2(0, 0), vec2(4, 0), vec2(-4, 0), vec2(0, 4), vec2(0, -4));
+    for (int k = 0; k < 5; ++k) e += max3(abs(glowP(pa + o[k]) - glowC(pb + o[k])));
+    return e;
+}
+// Câmera: mesma superfície (prof. relativa) e discordância de cor que
+// indica câmera errada naquele ponto.
+const float CAM_Z = 0.04;
+const float CAM_CDIS = 32.0 / 255.0;
+
+float zDiffC(sampler2D z, vec2 p, float wp) {
+    ivec2 sz = textureSize(z, 0);
+    ivec2 b = ivec2(floor(p - 0.5));
+    float best = 1e9;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 q = clamp(b + ivec2(k & 1, k >> 1), ivec2(0), sz - 1);
+        best = min(best, rel(W(z, vec2(q) + 0.5), wp));
+    }
+    return best;
+}
+
+// Cenário estático no instante t pela câmera: de cada quadro real, a
+// superfície mais perto que cai aqui (zbA/zbB) é seguida de volta até o
+// quadro real (posição exata) e conferida pela profundidade de lá. Mesma
+// superfície nos dois: mistura; uma só visível (a outra coberta ou fora):
+// ela. a = 0: sem resultado.
+// camSample: usou os dois quadros (mesma superfície) e a discordância deles.
+bool camTwo;
+float camErr;
+float camW; // profundidade inversa da superfície usada
+
+vec4 camSample(ivec2 g) {
+    camTwo = false;
+    camErr = 0.0;
+    camW = 0.0;
+    uint za = imageLoad(zbA, g).r;
+    uint zb = imageLoad(zbB, g).r;
+    float da = za == 0u ? -1.0 : uintBitsToFloat(za) - 1.0;
+    float db = zb == 0u ? -1.0 : uintBitsToFloat(zb) - 1.0;
+    if (da < 0.0 && db < 0.0) return vec4(0.0);
+    vec2 size = vec2(pc.out_size);
+    camSetup(cam.s, size);
+    mat3 ra, rb;
+    vec3 ta, tb;
+    camPoses(cam.s, t, ra, ta, rb, tb);
+    bool va = false;
+    bool vb = false;
+    vec3 qa = vec3(0.0);
+    vec3 qb = vec3(0.0);
+    if (da >= 0.0) {
+        qa = camBwd(ra, ta, x, da);
+        va = qa.z >= 0.0 && all(greaterThanEqual(qa.xy, vec2(0.0))) && all(lessThan(qa.xy, size))
+            && zDiffC(prevZ, qa.xy, qa.z) < CAM_Z;
+    }
+    if (db >= 0.0) {
+        qb = camBwd(rb, tb, x, db);
+        vb = qb.z >= 0.0 && all(greaterThanEqual(qb.xy, vec2(0.0))) && all(lessThan(qb.xy, size))
+            && zDiffC(curZ, qb.xy, qb.z) < CAM_Z;
+    }
+    vec4 a = va ? texture(prevC, qa.xy * inv) : vec4(0.0);
+    vec4 b = vb ? texture(curC, qb.xy * inv) : vec4(0.0);
+    bool same = va && vb && rel(da, db) < CAM_Z;
+    if (same && pc.i.w != 0) {
+        // Amostra que cai num nome de outro quadro: usa a outra.
+        float tA = texture(prevT, qa.xy * inv).r;
+        float tB = texture(curT, qb.xy * inv).r;
+        vec4 a2 = mix(a, b, tA);
+        b = mix(b, a, tB * (1.0 - tA));
+        a = a2;
+    }
+    camW = max(da, db);
+    if (same) {
+        camTwo = true;
+        baseA = qa.xy;
+        baseB = qb.xy;
+        camErr = max3(abs(a.rgb - b.rgb));
+        if (camErr > CAM_CDIS) return vec4(0.0);
+        return vec4(mix(a, b, t).rgb, 1.0);
+    }
+    if (va && (!vb || da > db)) return vec4(a.rgb, 1.0);
+    if (vb) return vec4(b.rgb, 1.0);
+    return vec4(0.0);
+}
+
+const ivec2 CAND[NC] = ivec2[NC](
+    ivec2(-2, 0), ivec2(2, 0), ivec2(0, -2), ivec2(0, 2),
+    ivec2(-4, 0), ivec2(4, 0), ivec2(0, -4), ivec2(0, 4));
+
+// Regra das asas (x3+): no quadro real mais próximo (anterior se fromP), em
+// x, algo bem mais perto que o amostrado (resW), em movimento e que o fluxo
+// não acompanhou.
+bool lostSurface(bool fromP, ivec2 g) {
+    float wx = fromP ? W(prevZ, x) : W(curZ, x);
+    if (wx <= 1.15 * resW) return false;
+    // Em movimento: 2 de 5 amostras (centro e ±3 px), como na decisão da
+    // câmera (a máscara tem furos nas partes de cor uniforme da asa).
+    int nm = 0;
+    for (int k = 0; k < 5; ++k) {
+        ivec2 o = k == 0 ? ivec2(0) : 3 * ivec2((k == 1 ? 1 : k == 2 ? -1 : 0), (k == 3 ? 1 : k == 4 ? -1 : 0));
+        ivec2 q = clamp(g + o, ivec2(0), pc.out_size - 1);
+        if ((fromP ? imageLoad(statP, q).r : imageLoad(statC, q).r) < 0.5) ++nm;
+    }
+    if (nm < 2) return false;
+    // Vetor dela: o meio é x - d (anterior) ou x + d (atual).
+    ivec2 fmx = pc.in_size - 1;
+    vec2 dv = texelFetch(flow, clamp(ivec2(x / pc.f.y), ivec2(0), fmx), 0).xy * pc.f.y;
+    for (int it = 0; it < 2; ++it) {
+        vec2 m = fromP ? x - dv : x + dv;
+        dv = texelFetch(flow, clamp(ivec2(m / pc.f.y), ivec2(0), fmx), 0).xy * pc.f.y;
+    }
+    // Acompanhada: pelo vetor dela, a mesma profundidade no outro quadro.
+    float wo = fromP ? W(curZ, x - 2.0 * dv) : W(prevZ, x + 2.0 * dv);
+    return rel(wo, wx) >= Z_SAME;
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.out_size))) return;
+    inv = 1.0 / vec2(pc.out_size);
+    x = vec2(g) + 0.5;
+    t = pc.f.x;
+
+    vec4 p0 = texelFetch(prevC, g, 0);
+    vec4 c0 = texelFetch(curC, g, 0);
+    vec4 res;
+    vec2 d = vec2(0.0);
+    if (max3(abs(p0.rgb - c0.rgb)) <= pc.f.z) {
+        res = c0;
+        baseA = x;
+        baseB = x;
+        baseTwo = true;
+        if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(0.0, 0.0, 1.0)), 0.25);
+    } else {
+        // Candidatos: bloco do pixel, vizinhos e vetor zero.
+        ivec2 fg = ivec2(x / pc.f.y);
+        ivec2 fmax = pc.in_size - 1;
+        vec2 dc = texelFetch(flow, clamp(fg, ivec2(0), fmax), 0).xy * pc.f.y;
+        // O fluxo está na posição do meio (t = 1/2): em outro t, o que está
+        // em x tem o meio em m = x - (1 - 2t) d (x3: t = 1/3, 2/3). Ler em x
+        // errava 1/3 do movimento nas bordas de quem se move.
+        if (abs(1.0 - 2.0 * t) > 0.01) {
+            for (int it = 0; it < 2; ++it) {
+                fg = clamp(ivec2((x - (1.0 - 2.0 * t) * dc) / pc.f.y), ivec2(0), fmax);
+                dc = texelFetch(flow, fg, 0).xy * pc.f.y;
+            }
+        }
+        d = dc;
+        // Cenário estático: câmera, a menos que o vetor do fluxo ligue dois
+        // pontos que se moveram sozinhos (personagem andando, efeito).
+        bool camUsed = false;
+        bool camRejected = false; // debug: câmera válida recusada (movimento)
+        if (pc.j.w != 0 && cam.s.tv.w > 0.5) {
+            vec4 cc = camSample(g);
+            if (cc.a > 0.5) {
+                // Pontas do vetor do fluxo em movimento (vizinhança ±3 px com
+                // 2 de 5 amostras: a máscara tem furos nas partes de cor
+                // uniforme de quem se move, e a câmera entrava por eles).
+                // As duas: o fluxo. Nenhuma: a câmera. Só uma (fundo coberto
+                // ou revelado por quem se move, ou borda/furo do corpo): a
+                // câmera se ela só vê um dos quadros (fundo revelado, o fluxo
+                // não tem como acertar) ou se casa as cores melhor que o
+                // vetor do fluxo; senão o fluxo.
+                ivec2 sz = pc.out_size - 1;
+                ivec2 qa = clamp(ivec2(x + 2.0 * t * dc), ivec2(0), sz);
+                ivec2 qb = clamp(ivec2(x - 2.0 * (1.0 - t) * dc), ivec2(0), sz);
+                int np = 0;
+                int nc = 0;
+                for (int k = 0; k < 5; ++k) {
+                    ivec2 o = k == 0 ? ivec2(0) : 3 * ivec2((k == 1 ? 1 : k == 2 ? -1 : 0), (k == 3 ? 1 : k == 4 ? -1 : 0));
+                    if (imageLoad(statP, clamp(qa + o, ivec2(0), sz)).r < 0.5) ++np;
+                    if (imageLoad(statC, clamp(qb + o, ivec2(0), sz)).r < 0.5) ++nc;
+                }
+                bool mp = np >= 2;
+                bool mc = nc >= 2;
+                bool dyn = mp || mc;
+                if (mp != mc && camTwo) {
+                    vec4 fa = texture(prevC, (x + 2.0 * t * dc) * inv);
+                    vec4 fb = texture(curC, (x - 2.0 * (1.0 - t) * dc) * inv);
+                    dyn = max3(abs(fa.rgb - fb.rgb)) < 0.5 * camErr - 4.0 / 255.0;
+                }
+                // Algo mais perto na frente no instante t (o objeto mais perto
+                // da vizinhança cai aqui nos dois quadros, com a profundidade
+                // dele, e casa as cores): a câmera só conhece o cenário e
+                // poria o fundo por cima dele (mochila lisa com o vetor do
+                // fundo). O caminho do fluxo escolhe a frente.
+                if (!dyn && pc.j.x != 0) {
+                    vec4 fg = tileVec(true);
+                    if (fg.w > 0.5 && fg.z > 1.1 * camW) {
+                        float wfa = W(prevZ, x + 2.0 * t * fg.xy);
+                        float wfb = W(curZ, x - 2.0 * (1.0 - t) * fg.xy);
+                        dyn = rel(wfa, fg.z) < Z_SAME && rel(wfb, fg.z) < Z_SAME && cost(fg.xy) < pc.f.w * 1.5;
+                    }
+                }
+                camRejected = dyn;
+                if (!dyn) {
+                    res = vec4(cc.rgb, 1.0);
+                    camUsed = true;
+                    resW = camW;
+                    baseTwo = camTwo;
+                    if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(0.6, 0.2, 1.0)), 0.3);
+                }
+            }
+        }
+        if (!camUsed) {
+        float bc = cost(dc) + SMALL_BIAS * length(dc);
+        vec2 seen[NC + 2];
+        int ns = 0;
+        seen[ns++] = dc;
+        // Só vale a pena procurar se o vetor do bloco não casa bem.
+        if (bc > pc.f.w * 0.4) {
+            vec4 gv = texelFetch(globalV, ivec2(0), 0);
+            vec2 gl = gv.xy * (float(pc.out_size.x) / max(gv.z, 1.0));
+            for (int k = 0; k <= NC + 1; ++k) {
+                vec2 c = k == NC ? vec2(0.0)
+                    : k == NC + 1 ? gl
+                    : texelFetch(flow, clamp(fg + CAND[k], ivec2(0), fmax), 0).xy * pc.f.y;
+                bool dup = false;
+                for (int j = 0; j < ns; ++j) {
+                    vec2 q = c - seen[j];
+                    if (dot(q, q) < 0.25) { dup = true; break; }
+                }
+                if (dup) continue;
+                seen[ns++] = c;
+                // Pequena preferência pelo vetor do próprio bloco (evita ruído em áreas lisas).
+                float cc = cost(c) + 0.004 + 0.0005 * length(c - dc) + SMALL_BIAS * length(c);
+                if (cc < bc) { bc = cc; d = c; }
+            }
+        }
+        int zmark = 0; // debug: 1 = frente escolhida, 2 = um lado oculto, 3 = fundo
+        if (pc.j.x != 0) {
+            // Frente primeiro: um objeto perto que cai em x nos dois quadros
+            // (pontas na profundidade dele) ganha do fundo, mesmo que o vetor
+            // do fundo também case as cores (o fundo está atrás dele).
+            // Candidato: o mais perto dos blocos vizinhos.
+            float wda = W(prevZ, x + 2.0 * t * d);
+            float wdb = W(curZ, x - 2.0 * (1.0 - t) * d);
+            vec4 fg = tileVec(true);
+            if (fg.w >= 0.5 && distance(fg.xy, d) > 1.5) {
+                float wfa = W(prevZ, x + 2.0 * t * fg.xy);
+                float wfb = W(curZ, x - 2.0 * (1.0 - t) * fg.xy);
+                // Pelo vetor do objeto, a mesma superfície nos dois quadros
+                // (profundidades iguais entre si), mais perto que aquilo para
+                // onde d aponta. Não precisa ser a profundidade do ponto mais
+                // perto do bloco: num objeto grande e perto da câmera (ponta
+                // da asa da montaria) ela varia muito.
+                if (rel(wfa, wfb) < Z_SAME && min(wfa, wfb) > 1.1 * max(wda, wdb) && min(wfa, wfb) > 0.5 * fg.z
+                    && cost(fg.xy) < pc.f.w * 1.5) {
+                    d = fg.xy;
+                    zmark = 1;
+                }
+            }
+        }
+        vec2 ua = (x + 2.0 * t * d) * inv;
+        vec2 ub = (x - 2.0 * (1.0 - t) * d) * inv;
+        vec4 a = texture(prevC, ua);
+        vec4 b = texture(curC, ub);
+        if (pc.j.x != 0 && zmark == 0 && max3(abs(a.rgb - b.rgb)) > pc.f.w) {
+            // As amostras discordam: oclusão (um lado tem algo na frente) ou
+            // vetor errado. O que aparece aqui é o fundo da vizinhança: testa o
+            // vetor de fundo e usa as pontas que caem no fundo.
+            bool done = false;
+            vec4 bg = tileVec(false);
+            if (bg.w > 0.5) {
+                vec2 pa = x + 2.0 * t * bg.xy;
+                vec2 pb = x - 2.0 * (1.0 - t) * bg.xy;
+                bool oka = rel(W(prevZ, pa), bg.z) < Z_SAME;
+                bool okb = rel(W(curZ, pb), bg.z) < Z_SAME;
+                vec4 a2 = texture(prevC, pa * inv);
+                vec4 b2 = texture(curC, pb * inv);
+                if (oka && okb && max3(abs(a2.rgb - b2.rgb)) <= pc.f.w) { a = a2; b = b2; done = true; }
+                else if (oka && !okb) { a = a2; b = a2; done = true; }
+                else if (okb && !oka) { a = b2; b = b2; done = true; }
+                if (done) { d = bg.xy; ua = pa * inv; ub = pb * inv; zmark = 3; }
+            }
+            if (!done) {
+                // Sem fundo confiável: se uma ponta é mais perto, ela é o que
+                // está na frente; vale a outra.
+                float wa = W(prevZ, x + 2.0 * t * d);
+                float wb = W(curZ, x - 2.0 * (1.0 - t) * d);
+                if (rel(wa, wb) > Z_SAME) {
+                    if (wa > wb) a = b; else b = a;
+                    zmark = 2;
+                }
+            }
+        }
+        if (pc.i.w != 0) {
+            // O vetor é o do fundo (estimado sem os nomes); uma amostra que cai
+            // num nome de outro quadro traria um pedaço de letra: usa a outra.
+            float ta = texture(prevT, ua).r;
+            float tb = texture(curT, ub).r;
+            vec4 a2 = mix(a, b, ta);
+            b = mix(b, a, tb * (1.0 - ta));
+            a = a2;
+        }
+        baseA = ua / inv;
+        baseB = ub / inv;
+        resW = max(W(prevZ, baseA), W(curZ, baseB));
+        baseTwo = zmark != 2 && !(zmark == 3 && a == b);
+        float err = max3(abs(a.rgb - b.rgb));
+        vec4 m = mix(a, b, t);
+        vec4 fb = t < 0.5 ? p0 : c0;
+        float w = smoothstep(pc.f.w, pc.f.w * 2.5, err);
+        res = mix(m, fb, w);
+        if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(1.0, 0.0, 0.0)), 0.5 * w);
+        if (pc.i.x == 1 && camRejected) res.rgb = mix(res.rgb, dbg(vec3(1.0, 0.5, 0.0)), 0.5);
+        if (pc.i.x == 1 && zmark > 0) {
+            vec3 zc = zmark == 1 ? vec3(1.0, 1.0, 0.0) : zmark == 2 ? vec3(0.0, 1.0, 1.0) : vec3(1.0, 0.5, 0.0);
+            res.rgb = mix(res.rgb, dbg(zc), 0.4);
+        }
+        }
+        // x3 e acima (t fora do meio): algo bem mais perto no quadro real
+        // mais próximo, que se move sozinho (máscara da câmera) e que o fluxo
+        // não acompanhou (asa batendo: anda 100+ px e muda de forma), sumiria:
+        // as duas pontas caem no fundo e a asa pisca. Ali mostra o quadro real
+        // como está (a asa anda aos saltos). Não acompanhada = pelo vetor
+        // dela, o outro quadro mostra algo bem mais longe. Numa borda de
+        // cenário parado a câmera já põe cada lado no lugar. No meio (x2) não:
+        // a meio movimento de distância, ela custava mais do que sumir.
+        if (pc.j.x != 0 && pc.j.w != 0 && cam.s.tv.w > 0.5 && abs(t - 0.5) > 0.01) {
+            bool fromP = t < 0.5;
+            if (lostSurface(fromP, g)) {
+                res = fromP ? p0 : c0;
+                lostSide = fromP ? 1 : 2;
+                baseTwo = false;
+                if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(0.0, 0.5, 1.0)), 0.5);
+            }
+        }
+    }
+    bool split = (pc.j.z & 2) != 0;
+    if (split && lostSide != 0) {
+        res.rgb = lostSide == 1 ? texelFetch(prevF, g, 0).rgb : texelFetch(curF, g, 0).rgb;
+        c0 = texelFetch(curF, g, 0);
+    } else if (split) {
+        // Brilho: só onde há em algum dos quadros (barato no resto).
+        vec3 g0 = abs(texelFetch(prevF, g, 0).rgb - p0.rgb);
+        vec3 g1 = abs(texelFetch(curF, g, 0).rgb - c0.rgb);
+        float m0 = max3(g0);
+        float m1 = max3(g1);
+        // Brilho que anda com a superfície (sobre o próprio objeto): casa ao
+        // longo do caminho da base e, se está parado em x, com o de x. Aí vai
+        // pelo mesmo caminho dela, alinhado (como sem a camada). Senão (halo
+        // parado sobre fundo que anda), a camada à parte por um vetor próprio.
+        // Parado em x: brilho nos dois quadros, no mesmo lugar e parecido.
+        bool still = min(m0, m1) > 8.0 / 255.0
+            && max3(abs(texelFetch(prevF, g, 0).rgb - p0.rgb - (texelFetch(curF, g, 0).rgb - c0.rgb))) < 0.35 * max(m0, m1);
+        bool withBase = false;
+        if (baseTwo) {
+            vec3 bp = glowP(baseA);
+            vec3 bq = glowC(baseB);
+            withBase = max3(abs(bp - bq)) <= max(6.0 / 255.0, 0.25 * max(max3(abs(bp)), max3(abs(bq))));
+            if (withBase && still) {
+                vec3 gx = mix(texelFetch(prevF, g, 0).rgb - p0.rgb, texelFetch(curF, g, 0).rgb - c0.rgb, t);
+                withBase = max3(abs(mix(bp, bq, t) - gx)) <= max(6.0 / 255.0, 0.25 * max(m0, m1));
+            }
+            if (withBase) res.rgb = clamp(res.rgb + mix(bp, bq, t), 0.0, 1.0);
+        }
+        // Sem brilho em x nos dois quadros reais: também não no meio (um
+        // vetor errado traria brilho de outro ponto do objeto).
+        if (!withBase && max(m0, m1) > 1.0 / 255.0) {
+            // Vetor do brilho. Parado: zero (num brilho uniforme qualquer
+            // vetor grande leva as duas pontas para fora dele, onde "nada"
+            // casa com "nada": o custo não decide). Senão o que melhor o casa
+            // entre o do pixel, zero e o do objeto mais perto da vizinhança,
+            // com desempate pelo menor movimento pelo mesmo motivo.
+            vec2 v = vec2(0.0);
+            if (!still) {
+                v = d;
+                float bc = glowCost(d) + GLOW_BIAS * length(d);
+                vec2 cands[2] = vec2[2](vec2(0.0), pc.j.x != 0 ? tileVec(true).xy : d);
+                for (int k = 0; k < 2; ++k) {
+                    float c = glowCost(cands[k]) + GLOW_BIAS * length(cands[k]);
+                    if (c < bc) { bc = c; v = cands[k]; }
+                }
+            }
+            vec2 ga = (x + 2.0 * t * v) * inv;
+            vec2 gb = (x - 2.0 * (1.0 - t) * v) * inv;
+            vec3 ea = texture(prevC, ga).rgb;
+            vec3 eb = texture(curC, gb).rgb;
+            if (max3(abs(ea - eb)) <= pc.f.w) {
+                // O vetor do brilho também serve à base: cenas completas por
+                // ele, sem somar camadas desalinhadas (franjas coloridas).
+                res.rgb = mix(texture(prevF, ga).rgb, texture(curF, gb).rgb, t);
+            } else {
+                res.rgb = clamp(res.rgb + mix(texture(prevF, ga).rgb - ea, texture(curF, gb).rgb - eb, t), 0.0, 1.0);
+            }
+        }
+        // Daqui em diante (interface, nomes) compara com a cena completa.
+        c0 = texelFetch(curF, g, 0);
+    }
+    // Interface: onde o quadro final difere da cena, o jogo desenhou HUD/nomes.
+    // Esses pixels vêm do quadro real atual (nítidos, sem interpolação).
+    if (pc.i.z != 0) {
+        vec4 u = texelFetch(uiC, g, 0);
+        float w = smoothstep(UI_T0, UI_T1, max3(abs(u.rgb - c0.rgb)));
+        res = mix(res, u, w);
+        if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(0.0, 1.0, 0.0)), 0.35 * w);
+    }
+    if (pc.i.w != 0) {
+        // Onde há nome agora ou havia no quadro anterior: quadro real atual.
+        float wt = max(texelFetch(prevT, g, 0).r, texelFetch(curT, g, 0).r);
+        vec4 u = pc.i.z != 0 ? texelFetch(uiC, g, 0) : c0;
+        res = mix(res, u, wt);
+        if (pc.i.x == 1) res.rgb = mix(res.rgb, dbg(vec3(1.0, 0.0, 1.0)), 0.5 * wt);
+    }
+    if (pc.i.x == 3) {
+        // Profundidade atual: perto = claro.
+        float v = pc.j.x != 0 ? clamp(1.0 + log2(max(W(curZ, x), 1e-9)) / 24.0, 0.0, 1.0) : 0.0;
+        res = vec4(vec3(v), 1.0);
+    }
+    if (pc.i.x == 2) {
+        res = vec4(clamp(0.5 + d / 256.0, 0.0, 1.0), 0.5, 1.0);
+    }
+    res.a = c0.a;
+    imageStore(dst, g, res);
+}
