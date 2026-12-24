@@ -54,8 +54,11 @@ quadro pronto, a camada repassa esse quadro para uma linha de execução dela
 - com a sincronização vertical ligada, segura o jogo em
   `refresh ÷ multiplicador` (165 Hz: 82 fps no 2x, 55 no 3x).
 
-Por isso o limite de FPS do jogo deve ser esse valor, que é o que a GUI
-mostra.
+Esse limite é automático: quando todas as imagens da camada estão esperando
+a tela, o jogo fica parado até uma ser liberada. O limite de FPS do próprio
+jogo pode ficar desligado ou acima de `refresh ÷ multiplicador`; abaixo
+disso, a tela fica sem quadro novo de vez em quando e o movimento sai
+irregular.
 
 **Captura de partes do quadro.** A camada observa os comandos que o jogo
 manda à placa, sem alterar nenhum deles, e copia para si:
@@ -96,8 +99,8 @@ manda à placa, sem alterar nenhum deles, e copia para si:
   - pasta do jogo (com seletor de pasta);
   - 2x ou 3x;
   - monitor, com o refresh lido do `xrandr` ou digitado à mão.
-- **Avisos:** mostra o limite de FPS que o jogo deve ter e avisa quando ele
-  fica abaixo de ~50 fps reais, onde os artefatos aumentam.
+- **Avisos:** mostra a que fps o jogo vai rodar e avisa quando fica abaixo
+  de ~50 fps reais, onde os artefatos aumentam.
 - **Configurações salvas:** ficam em `rose-fsr-gui.conf`, ao lado do
   executável, então a pasta do app funciona em qualquer lugar.
 - **Idiomas:** 10, escolhidos no seletor. Os alfabetos cirílico, japonês e
@@ -147,8 +150,8 @@ manda à placa, sem alterar nenhum deles, e copia para si:
    updater pode mexer em arquivos desconhecidos lá):
 
    ```sh
-   tar xzf rose-fsr-0.1.1-linux-x86_64.tar.gz
-   cd rose-fsr-0.1.1-linux-x86_64
+   tar xzf rose-fsr-0.1.2-linux-x86_64.tar.gz
+   cd rose-fsr-0.1.2-linux-x86_64
    ./rose-fsr-gui
    ```
 
@@ -156,11 +159,13 @@ manda à placa, sem alterar nenhum deles, e copia para si:
    - a pasta do jogo (a que tem o `rose-updater`);
    - 2x ou 3x;
    - o monitor (o refresh é detectado; ou escolha "manual" e digite).
-3. No jogo, ajuste o **limite de FPS** para o valor que a janela mostra
-   (refresh ÷ multiplicador; 165 Hz: 82 no 2x, 55 no 3x). Abaixo dele os
-   quadros saem irregulares; acima, o jogo só fica esperando a tela.
-4. Clique em **Jogar**. O updater abre normalmente (login, atualização) e o
+3. Clique em **Jogar**. O updater abre normalmente (login, atualização) e o
    jogo já começa com a geração de quadros.
+
+A camada limita o jogo sozinha a `refresh ÷ multiplicador` (165 Hz: 82 fps
+no 2x, 55 no 3x), o valor que a janela mostra. O **limite de FPS do jogo**
+pode ficar desligado ou acima disso; só não o deixe abaixo, ou os quadros
+saem irregulares.
 
 As escolhas ficam em `rose-fsr-gui.conf`, ao lado do executável: a pasta pode
 ir para qualquer lugar (inclusive um pendrive). Os logs ficam em
@@ -170,7 +175,7 @@ ir para qualquer lugar (inclusive um pendrive). Os logs ficam em
 Sem a interface, pelo terminal (na pasta do jogo):
 
 ```sh
-ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.1-linux-x86_64/rose-fsr
+ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.2-linux-x86_64/rose-fsr
 ```
 
 Diagnóstico e depuração (dumps de quadros, cores de debug, trace) ficam só no

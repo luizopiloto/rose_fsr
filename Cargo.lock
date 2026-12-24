@@ -1886,11 +1886,11 @@ dependencies = [
 
 [[package]]
 name = "rose-fsr"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "rose-fsr-gui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "eframe",
  "image",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "rose-fsr-layer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ash",
 ]

@@ -34,9 +34,10 @@ do caminho absoluto: a janela mostra o ícone sem ele.
 copiado para `~/.local/share/applications/`): pasta do jogo (digitada ou
 pelo "Procurar…", o seletor de pastas do sistema via xdg-desktop-portal), geração de
 quadros 2x ou 3x e o monitor (refresh detectado pelo `xrandr`, ou manual).
-Mostra o fps que o jogo deve ter, refresh ÷ multiplicador (165 Hz: 82 fps em
-2x, 55 em 3x): o limite de FPS do jogo tem que ser esse. Abaixo, os quadros
-saem irregulares; acima, o jogo só espera a tela. Avisa quando fica abaixo
+Mostra a que fps o jogo vai rodar, refresh ÷ multiplicador (165 Hz: 82 fps
+em 2x, 55 em 3x). A camada impõe esse limite sozinha (o acquire do jogo
+bloqueia enquanto não há proxy livre); o limite de FPS do jogo pode ficar
+desligado ou acima, mas abaixo os quadros saem irregulares. Avisa quando fica abaixo
 de ~50 fps reais (mais artefatos). "Jogar" roda
 `rose-updater --exe dist/rose-fsr` na pasta do jogo com `ROSE_FSR_MULT` e
 `ROSE_FSR_PRESENT_MODE=fifo`. As outras variáveis (dumps, debug, trace) não

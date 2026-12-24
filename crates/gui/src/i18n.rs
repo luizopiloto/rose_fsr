@@ -197,13 +197,13 @@ const PT_BR: Tr = Tr {
     primary: "principal",
     hz: "Hz",
     no_monitors: "Não deu para detectar os monitores (xrandr); informe o refresh.",
-    fps_cap: "Limite de FPS do jogo",
+    fps_cap: "FPS do jogo",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} fps reais",
-    fps_explain: "Ajuste o limite de FPS do jogo para esse valor. A tela mostra {hz} quadros \
-                  por segundo, {gen} para cada quadro do jogo. Abaixo desse valor os quadros \
-                  saem irregulares (tremidos); acima, o jogo só espera a tela. Trocou de \
-                  multiplicador ou de monitor? Ajuste de novo. A sincronia vertical fica por \
-                  conta da camada.",
+    fps_explain: "A camada já limita o jogo a esse valor: a tela mostra {hz} quadros \
+                  por segundo, {gen} para cada quadro do jogo. O limite de FPS do \
+                  próprio jogo pode ficar desligado ou acima disso; abaixo, os \
+                  quadros saem irregulares (tremidos). A sincronia vertical também \
+                  fica por conta da camada.",
     gen_one: "1 gerado",
     gen_two: "2 gerados",
     warn_try_2x: "Abaixo de ~{min} fps reais o movimento entre quadros é maior e os artefatos \
@@ -239,13 +239,13 @@ const PT_PT: Tr = Tr {
     primary: "principal",
     hz: "Hz",
     no_monitors: "Não foi possível detetar os monitores (xrandr); indique a taxa de atualização.",
-    fps_cap: "Limite de FPS do jogo",
+    fps_cap: "FPS do jogo",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} fps reais",
-    fps_explain: "Ajuste o limite de FPS do jogo para este valor. O ecrã mostra {hz} \
-                  fotogramas por segundo, {gen} por cada fotograma do jogo. Abaixo deste \
-                  valor, os fotogramas saem irregulares (com solavancos); acima, o jogo fica \
-                  só à espera do ecrã. Mudou de multiplicador ou de monitor? Ajuste outra vez. \
-                  A sincronização vertical fica a cargo da camada.",
+    fps_explain: "A camada já limita o jogo a este valor: o ecrã mostra {hz} \
+                  fotogramas por segundo, {gen} por cada fotograma do jogo. O limite \
+                  de FPS do próprio jogo pode ficar desligado ou acima disto; \
+                  abaixo, os fotogramas saem irregulares (com solavancos). A \
+                  sincronização vertical também fica a cargo da camada.",
     gen_one: "1 gerado",
     gen_two: "2 gerados",
     warn_try_2x: "Abaixo de ~{min} fps reais, o movimento entre fotogramas é maior e os \
@@ -282,13 +282,12 @@ const EN_US: Tr = Tr {
     primary: "primary",
     hz: "Hz",
     no_monitors: "Couldn't detect your monitors (xrandr); enter the refresh rate.",
-    fps_cap: "Game FPS cap",
+    fps_cap: "Game FPS",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} real fps",
-    fps_explain: "Set the game's FPS cap to this value. The screen shows {hz} frames per \
-                  second, {gen} for each game frame. Below this value, frames come out uneven \
-                  (stutter); above it, the game just waits for the screen. Changed the \
-                  multiplier or the monitor? Adjust it again. Vertical sync is handled by the \
-                  layer.",
+    fps_explain: "The layer already caps the game at this value: the screen shows \
+                  {hz} frames per second, {gen} for each game frame. The game's own \
+                  FPS cap can stay off or above it; below it, frames come out uneven \
+                  (stutter). Vertical sync is handled by the layer too.",
     gen_one: "1 generated",
     gen_two: "2 generated",
     warn_try_2x: "Below ~{min} real fps, motion between frames is larger and artifacts \
@@ -333,13 +332,13 @@ const ES: Tr = Tr {
     hz: "Hz",
     no_monitors: "No se pudieron detectar los monitores (xrandr); indica la frecuencia de \
                   actualización.",
-    fps_cap: "Límite de FPS del juego",
+    fps_cap: "FPS del juego",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} fps reales",
-    fps_explain: "Ajusta el límite de FPS del juego a este valor. La pantalla muestra {hz} \
-                  fotogramas por segundo, {gen} por cada fotograma del juego. Por debajo de \
-                  este valor, los fotogramas salen irregulares (tirones); por encima, el juego \
-                  solo espera a la pantalla. ¿Cambiaste de multiplicador o de monitor? Vuelve \
-                  a ajustarlo. La sincronización vertical la gestiona la capa.",
+    fps_explain: "La capa ya limita el juego a este valor: la pantalla muestra {hz} \
+                  fotogramas por segundo, {gen} por cada fotograma del juego. El \
+                  límite de FPS del propio juego puede quedar desactivado o por \
+                  encima; por debajo, los fotogramas salen irregulares (tirones). La \
+                  sincronización vertical también la gestiona la capa.",
     gen_one: "1 generado",
     gen_two: "2 generados",
     warn_try_2x: "Por debajo de ~{min} fps reales, el movimiento entre fotogramas es mayor y \
@@ -378,13 +377,13 @@ const IT: Tr = Tr {
     hz: "Hz",
     no_monitors: "Impossibile rilevare i monitor (xrandr); inserisci la frequenza di \
                   aggiornamento.",
-    fps_cap: "Limite FPS del gioco",
+    fps_cap: "FPS del gioco",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} fps reali",
-    fps_explain: "Imposta il limite FPS del gioco su questo valore. Lo schermo mostra {hz} \
-                  fotogrammi al secondo, {gen} per ogni fotogramma del gioco. Sotto questo \
-                  valore i fotogrammi risultano irregolari (scatti); sopra, il gioco aspetta \
-                  solo lo schermo. Hai cambiato moltiplicatore o monitor? Regolalo di nuovo. \
-                  La sincronizzazione verticale è gestita dal layer.",
+    fps_explain: "Il layer limita già il gioco a questo valore: lo schermo mostra \
+                  {hz} fotogrammi al secondo, {gen} per ogni fotogramma del gioco. \
+                  Il limite FPS del gioco può restare disattivato o sopra questo \
+                  valore; sotto, i fotogrammi risultano irregolari (scatti). Anche \
+                  la sincronizzazione verticale è gestita dal layer.",
     gen_one: "1 generato",
     gen_two: "2 generati",
     warn_try_2x: "Sotto ~{min} fps reali il movimento tra i fotogrammi è maggiore e gli \
@@ -421,13 +420,11 @@ const JA: Tr = Tr {
     primary: "メイン",
     hz: "Hz",
     no_monitors: "モニターを検出できませんでした（xrandr）。リフレッシュレートを入力してください。",
-    fps_cap: "ゲームの FPS 上限",
+    fps_cap: "ゲームの FPS",
     fps_calc: "{hz} Hz ÷ {mult} = 実際の {fps} fps",
-    fps_explain: "ゲームの FPS 上限をこの値に設定してください。画面には毎秒 {hz} \
-                  フレームが表示され、ゲームの 1 フレームごとに {gen}されます。この値より\
-                  低いとフレームの間隔が不均一になり（カクつき）、高いとゲームは画面を待つ\
-                  だけになります。倍率やモニターを変えたら、もう一度設定してください。\
-                  垂直同期はレイヤーが行います。",
+    fps_explain: "レイヤーがゲームをこの値に自動で制限します。画面には毎秒 {hz} フレームが表示され、ゲームの 1 フレームごとに \
+                  {gen}されます。ゲーム側の FPS \
+                  上限はオフのままか、この値より高く設定してください。低いとフレームの間隔が不均一になります（カクつき）。垂直同期もレイヤーが行います。",
     gen_one: "1 フレームが生成",
     gen_two: "2 フレームが生成",
     warn_try_2x: "実際の fps が約 {min} を下回ると、フレーム間の動きが大きくなり、\
@@ -464,13 +461,14 @@ const TL: Tr = Tr {
     primary: "pangunahin",
     hz: "Hz",
     no_monitors: "Hindi ma-detect ang mga monitor (xrandr); ilagay ang refresh rate.",
-    fps_cap: "Limitasyon ng FPS ng laro",
+    fps_cap: "FPS ng laro",
     fps_calc: "{hz} Hz ÷ {mult} = {fps} totoong fps",
-    fps_explain: "Itakda ang limitasyon ng FPS ng laro sa halagang ito. Nagpapakita ang screen \
-                  ng {hz} frame bawat segundo, {gen} para sa bawat frame ng laro. Kapag mas \
-                  mababa rito, hindi pantay ang mga frame (pautal-utal); kapag mas mataas, \
-                  naghihintay lang ang laro sa screen. Binago mo ba ang multiplier o ang \
-                  monitor? Itakda ulit. Ang layer ang bahala sa vertical sync.",
+    fps_explain: "Kusang nililimitahan ng layer ang laro sa halagang ito: \
+                  nagpapakita ang screen ng {hz} frame bawat segundo, {gen} para sa \
+                  bawat frame ng laro. Puwedeng nakapatay o mas mataas dito ang \
+                  sariling limitasyon ng FPS ng laro; kapag mas mababa, hindi pantay \
+                  ang mga frame (pautal-utal). Ang layer din ang bahala sa vertical \
+                  sync.",
     gen_one: "1 ang binuo",
     gen_two: "2 ang binuo",
     warn_try_2x: "Kapag mas mababa sa ~{min} totoong fps, mas malaki ang galaw sa pagitan ng \
@@ -508,12 +506,13 @@ const RU: Tr = Tr {
     primary: "основной",
     hz: "Гц",
     no_monitors: "Не удалось определить мониторы (xrandr); укажите частоту обновления.",
-    fps_cap: "Ограничение FPS в игре",
+    fps_cap: "FPS игры",
     fps_calc: "{hz} Гц ÷ {mult} = {fps} реальных fps",
-    fps_explain: "Установите ограничение FPS в игре на это значение. Экран показывает {hz} \
-                  кадров в секунду: {gen} на каждый кадр игры. Ниже этого значения кадры идут \
-                  неравномерно (рывки); выше — игра просто ждёт экран. Сменили множитель или \
-                  монитор? Настройте снова. Вертикальной синхронизацией занимается слой.",
+    fps_explain: "Слой сам ограничивает игру этим значением. Экран показывает {hz} \
+                  кадров в секунду: {gen} на каждый кадр игры. Ограничение FPS в \
+                  самой игре можно выключить или поставить выше; ниже — кадры идут \
+                  неравномерно (рывки). Вертикальной синхронизацией тоже занимается \
+                  слой.",
     gen_one: "1 сгенерированный",
     gen_two: "2 сгенерированных",
     warn_try_2x: "Ниже ~{min} реальных fps движение между кадрами больше и артефактов \
@@ -550,11 +549,10 @@ const ZH_CN: Tr = Tr {
     primary: "主显示器",
     hz: "Hz",
     no_monitors: "无法检测显示器（xrandr），请输入刷新率。",
-    fps_cap: "游戏 FPS 上限",
+    fps_cap: "游戏 FPS",
     fps_calc: "{hz} Hz ÷ {mult} = 实际 {fps} fps",
-    fps_explain: "请将游戏的 FPS 上限设为此值。屏幕每秒显示 {hz} 帧，游戏每 1 帧对应{gen}。\
-                  低于此值，帧间隔会不均匀（卡顿）；高于此值，游戏只会等待屏幕。更换了倍数或\
-                  显示器？请重新设置。垂直同步由图层负责。",
+    fps_explain: "图层会自动将游戏限制在此值：屏幕每秒显示 {hz} 帧，游戏每 1 帧对应{gen}。游戏自身的 FPS \
+                  上限可以关闭或设得更高；低于此值，帧间隔会不均匀（卡顿）。垂直同步也由图层负责。",
     gen_one: "生成 1 帧",
     gen_two: "生成 2 帧",
     warn_try_2x: "实际帧率低于约 {min} fps 时，帧间运动更大，伪影会增多（转动时的头发和翅膀）。\
