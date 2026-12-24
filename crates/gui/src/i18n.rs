@@ -139,7 +139,6 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
 pub struct Tr {
     pub language: &'static str,
     pub title: &'static str,
-    pub tagline: &'static str,
     pub game_folder: &'static str,
     pub browse: &'static str,
     pub game_folder_note: &'static str,
@@ -163,9 +162,6 @@ pub struct Tr {
     pub warn_try_2x: &'static str,
     /// {min}
     pub warn_low: &'static str,
-    pub advanced: &'static str,
-    pub dumps: &'static str,
-    pub open_logs: &'static str,
     pub play: &'static str,
     pub playing: &'static str,
     pub save: &'static str,
@@ -189,7 +185,6 @@ pub struct Tr {
 const PT_BR: Tr = Tr {
     language: "Idioma",
     title: "Geração de quadros",
-    tagline: "Mais quadros na tela, sem mexer em nenhum arquivo do jogo.",
     game_folder: "Pasta do jogo",
     browse: "Procurar…",
     game_folder_note: "A pasta onde está o rose-updater.",
@@ -215,9 +210,6 @@ const PT_BR: Tr = Tr {
                   aumentam (cabelo e asas ao girar). Neste monitor o 2x dá {alt} fps.",
     warn_low: "Abaixo de ~{min} fps reais o movimento entre quadros é maior e os artefatos \
                aumentam. Neste monitor a geração de quadros fica limitada.",
-    advanced: "Avançado",
-    dumps: "Salvar dumps para diagnóstico (a cada 10 s, em ~/.cache/rose-fsr/dumps)",
-    open_logs: "Abrir pasta dos logs",
     play: "Jogar",
     playing: "Em jogo",
     save: "Salvar",
@@ -235,7 +227,6 @@ const PT_BR: Tr = Tr {
 const PT_PT: Tr = Tr {
     language: "Idioma",
     title: "Geração de fotogramas",
-    tagline: "Mais fotogramas no ecrã, sem alterar nenhum ficheiro do jogo.",
     game_folder: "Pasta do jogo",
     browse: "Procurar…",
     game_folder_note: "A pasta onde está o rose-updater.",
@@ -262,9 +253,6 @@ const PT_PT: Tr = Tr {
                   dá {alt} fps.",
     warn_low: "Abaixo de ~{min} fps reais, o movimento entre fotogramas é maior e os \
                artefactos aumentam. Neste monitor, a geração de fotogramas fica limitada.",
-    advanced: "Avançado",
-    dumps: "Guardar dumps para diagnóstico (a cada 10 s, em ~/.cache/rose-fsr/dumps)",
-    open_logs: "Abrir pasta dos registos",
     play: "Jogar",
     playing: "A jogar",
     save: "Guardar",
@@ -282,7 +270,6 @@ const PT_PT: Tr = Tr {
 const EN_US: Tr = Tr {
     language: "Language",
     title: "Frame generation",
-    tagline: "More frames on screen, without touching any game file.",
     game_folder: "Game folder",
     browse: "Browse…",
     game_folder_note: "The folder that contains rose-updater.",
@@ -308,9 +295,6 @@ const EN_US: Tr = Tr {
                   increase (hair and wings when turning). On this monitor, 2x gives {alt} fps.",
     warn_low: "Below ~{min} real fps, motion between frames is larger and artifacts increase. \
                On this monitor, frame generation is limited.",
-    advanced: "Advanced",
-    dumps: "Save diagnostic dumps (every 10 s, to ~/.cache/rose-fsr/dumps)",
-    open_logs: "Open log folder",
     play: "Play",
     playing: "In game",
     save: "Save",
@@ -336,7 +320,6 @@ const EN_GB: Tr = Tr {
 const ES: Tr = Tr {
     language: "Idioma",
     title: "Generación de fotogramas",
-    tagline: "Más fotogramas en pantalla, sin tocar ningún archivo del juego.",
     game_folder: "Carpeta del juego",
     browse: "Examinar…",
     game_folder_note: "La carpeta donde está rose-updater.",
@@ -365,9 +348,6 @@ const ES: Tr = Tr {
     warn_low: "Por debajo de ~{min} fps reales, el movimiento entre fotogramas es mayor y \
                aumentan los artefactos. En este monitor, la generación de fotogramas queda \
                limitada.",
-    advanced: "Avanzado",
-    dumps: "Guardar volcados de diagnóstico (cada 10 s, en ~/.cache/rose-fsr/dumps)",
-    open_logs: "Abrir carpeta de registros",
     play: "Jugar",
     playing: "Jugando",
     save: "Guardar",
@@ -385,7 +365,6 @@ const ES: Tr = Tr {
 const IT: Tr = Tr {
     language: "Lingua",
     title: "Generazione di fotogrammi",
-    tagline: "Più fotogrammi sullo schermo, senza modificare alcun file del gioco.",
     game_folder: "Cartella del gioco",
     browse: "Sfoglia…",
     game_folder_note: "La cartella che contiene rose-updater.",
@@ -413,9 +392,6 @@ const IT: Tr = Tr {
                   il 2x dà {alt} fps.",
     warn_low: "Sotto ~{min} fps reali il movimento tra i fotogrammi è maggiore e gli artefatti \
                aumentano. Su questo monitor la generazione di fotogrammi è limitata.",
-    advanced: "Avanzate",
-    dumps: "Salva dump diagnostici (ogni 10 s, in ~/.cache/rose-fsr/dumps)",
-    open_logs: "Apri la cartella dei log",
     play: "Gioca",
     playing: "In gioco",
     save: "Salva",
@@ -433,7 +409,6 @@ const IT: Tr = Tr {
 const JA: Tr = Tr {
     language: "言語",
     title: "フレーム生成",
-    tagline: "ゲームのファイルには一切手を加えずに、画面のフレーム数を増やします。",
     game_folder: "ゲームフォルダー",
     browse: "参照…",
     game_folder_note: "rose-updater があるフォルダーです。",
@@ -460,9 +435,6 @@ const JA: Tr = Tr {
                   {alt} fps になります。",
     warn_low: "実際の fps が約 {min} を下回ると、フレーム間の動きが大きくなり、\
                アーティファクトが増えます。このモニターではフレーム生成の効果が限られます。",
-    advanced: "詳細設定",
-    dumps: "診断用のダンプを保存（10 秒ごと、~/.cache/rose-fsr/dumps）",
-    open_logs: "ログフォルダーを開く",
     play: "プレイ",
     playing: "プレイ中",
     save: "保存",
@@ -480,7 +452,6 @@ const JA: Tr = Tr {
 const TL: Tr = Tr {
     language: "Wika",
     title: "Pagbuo ng mga frame",
-    tagline: "Mas maraming frame sa screen, nang hindi binabago ang anumang file ng laro.",
     game_folder: "Folder ng laro",
     browse: "Mag-browse…",
     game_folder_note: "Ang folder kung nasaan ang rose-updater.",
@@ -508,9 +479,6 @@ const TL: Tr = Tr {
     warn_low: "Kapag mas mababa sa ~{min} totoong fps, mas malaki ang galaw sa pagitan ng mga \
                frame at dumarami ang artifact. Sa monitor na ito, limitado ang pagbuo ng mga \
                frame.",
-    advanced: "Advanced",
-    dumps: "I-save ang mga diagnostic dump (bawat 10 s, sa ~/.cache/rose-fsr/dumps)",
-    open_logs: "Buksan ang folder ng mga log",
     play: "Maglaro",
     playing: "Naglalaro",
     save: "I-save",
@@ -528,7 +496,6 @@ const TL: Tr = Tr {
 const RU: Tr = Tr {
     language: "Язык",
     title: "Генерация кадров",
-    tagline: "Больше кадров на экране — без изменения файлов игры.",
     game_folder: "Папка игры",
     browse: "Обзор…",
     game_folder_note: "Папка, в которой находится rose-updater.",
@@ -554,9 +521,6 @@ const RU: Tr = Tr {
                   {alt} fps.",
     warn_low: "Ниже ~{min} реальных fps движение между кадрами больше и артефактов становится \
                больше. На этом мониторе генерация кадров ограничена.",
-    advanced: "Дополнительно",
-    dumps: "Сохранять дампы для диагностики (каждые 10 с, в ~/.cache/rose-fsr/dumps)",
-    open_logs: "Открыть папку журналов",
     play: "Играть",
     playing: "В игре",
     save: "Сохранить",
@@ -574,7 +538,6 @@ const RU: Tr = Tr {
 const ZH_CN: Tr = Tr {
     language: "语言",
     title: "帧生成",
-    tagline: "在不修改任何游戏文件的情况下，让屏幕显示更多帧。",
     game_folder: "游戏文件夹",
     browse: "浏览…",
     game_folder_note: "rose-updater 所在的文件夹。",
@@ -598,9 +561,6 @@ const ZH_CN: Tr = Tr {
                   在此显示器上，2x 可达 {alt} fps。",
     warn_low: "实际帧率低于约 {min} fps 时，帧间运动更大，伪影会增多。在此显示器上，帧生成效果\
                有限。",
-    advanced: "高级",
-    dumps: "保存诊断转储（每 10 秒，保存到 ~/.cache/rose-fsr/dumps）",
-    open_logs: "打开日志文件夹",
     play: "开始游戏",
     playing: "游戏中",
     save: "保存",

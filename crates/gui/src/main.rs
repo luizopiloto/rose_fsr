@@ -92,14 +92,6 @@ fn dist_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn log_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("rose-fsr")
-}
-
 /// Indicador desenhado (a fonte embutida do egui não tem ✔/✘): visto verde
 /// quando a pasta tem o rose-updater, xis vermelho quando não.
 fn status_mark(ui: &mut egui::Ui, ok: bool, tr: &Tr) {
@@ -165,7 +157,6 @@ struct App {
     /// Índice em `monitors`, ou None = valor manual.
     monitor: Option<usize>,
     manual_hz: f32,
-    dumps: bool,
     child: Option<Child>,
     status: Option<Status>,
     lang: Lang,
@@ -201,7 +192,6 @@ impl App {
                 .or((!monitors.is_empty()).then_some(0)),
             manual_hz: 60.0,
             monitors,
-            dumps: false,
             child: None,
             status: None,
             lang: Lang::from_env(),
@@ -259,7 +249,6 @@ impl App {
                 }
                 // Manual por escolha, ou o monitor salvo não está mais ligado.
                 "use_manual" if v == "1" || self.monitors.is_empty() => self.monitor = None,
-                "dumps" => self.dumps = v == "1",
                 _ => {}
             }
         }
@@ -272,14 +261,13 @@ impl App {
             .and_then(|i| self.monitors.get(i))
             .map_or("", |m| m.name.as_str());
         let text = format!(
-            "lang={}\ngame_dir={}\nmult={}\nmonitor={}\nuse_manual={}\nmanual_hz={}\ndumps={}\n",
+            "lang={}\ngame_dir={}\nmult={}\nmonitor={}\nuse_manual={}\nmanual_hz={}\n",
             self.lang.code(),
             self.game_dir,
             self.mult,
             monitor,
             self.monitor.is_none() as u8,
             self.manual_hz,
-            self.dumps as u8
         );
         if std::fs::write(portable_config(), &text).is_err()
             && let Some(p) = user_config()
@@ -371,11 +359,6 @@ impl App {
             .env("ROSE_FSR_MULT", self.mult.to_string())
             .env("ROSE_FSR_PRESENT_MODE", "fifo")
             .env_remove("ROSE_FSR_DISABLE");
-        if self.dumps {
-            cmd.env("ROSE_FSR_DUMP", "every:10");
-        } else {
-            cmd.env_remove("ROSE_FSR_DUMP");
-        }
         match cmd.spawn() {
             Ok(c) => {
                 self.status = Some(Status::Launched {
@@ -421,7 +404,7 @@ impl App {
             }
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width());
-                ui.add_space(8.0);
+                ui.add_space(24.0);
                 ui.label(theme::title("ROSE Online", 18.0, theme::ROSE));
                 // Títulos longos (italiano, tagalo) quebram em duas linhas.
                 let size = if tr.title.chars().count() > 20 {
@@ -430,15 +413,6 @@ impl App {
                     36.0
                 };
                 ui.add(egui::Label::new(theme::title(tr.title, size, theme::PARCHMENT)).wrap());
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(tr.tagline)
-                            .size(16.0)
-                            .color(theme::ON_VOID_SOFT),
-                    )
-                    .wrap(),
-                );
             });
         });
     }
@@ -573,21 +547,6 @@ impl App {
             };
             ui.label(theme::strong(msg).size(14.0).color(theme::ROSE_DEEP));
         }
-
-        theme::rule(ui);
-        egui::CollapsingHeader::new(theme::label(tr.advanced))
-            .id_salt("advanced")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.checkbox(&mut self.dumps, tr.dumps);
-                ui.add_space(4.0);
-                if ui
-                    .add(egui::Button::new(theme::label(tr.open_logs).size(15.0)))
-                    .clicked()
-                {
-                    let _ = Command::new("xdg-open").arg(log_dir()).spawn();
-                }
-            });
     }
 }
 
@@ -662,7 +621,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("ROSE FSR")
             .with_app_id("rose-fsr-gui")
-            .with_inner_size([600.0, 910.0])
+            .with_inner_size([600.0, 830.0])
             .with_min_inner_size([520.0, 480.0])
             // Vale no X11; no Wayland, wl_icon::set (ou o .desktop instalado).
             .with_icon(eframe::icon_data::from_png_bytes(ICON_PNG).expect("ícone embutido")),

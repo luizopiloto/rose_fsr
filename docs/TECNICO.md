@@ -39,8 +39,9 @@ Mostra o fps que o jogo deve ter, refresh ÷ multiplicador (165 Hz: 82 fps em
 saem irregulares; acima, o jogo só espera a tela. Avisa quando fica abaixo
 de ~50 fps reais (mais artefatos). "Jogar" roda
 `rose-updater --exe dist/rose-fsr` na pasta do jogo com `ROSE_FSR_MULT` e
-`ROSE_FSR_PRESENT_MODE=fifo` (e `ROSE_FSR_DUMP=every:10` se marcado em
-Avançado).
+`ROSE_FSR_PRESENT_MODE=fifo`. As outras variáveis (dumps, debug, trace) não
+têm opção na interface: as que estiverem no ambiente de quem abriu a GUI
+passam direto para o jogo.
 
 Portátil: a pasta `dist/` funciona em qualquer lugar (a GUI acha o
 `rose-fsr` ao lado dela, o wrapper acha `layer/` ao lado dele, e o manifesto

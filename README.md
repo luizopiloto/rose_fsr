@@ -137,8 +137,7 @@ manda à placa, sem alterar nenhum deles, e copia para si:
 - **Para a interface:** Wayland ou X11. Opcionais:
   - `xrandr`, para detectar o refresh dos monitores (senão, digite o valor);
   - `xdg-desktop-portal`, para o botão "Procurar…" (senão, digite o caminho
-    da pasta);
-  - `xdg-open`, para o botão que abre os logs.
+    da pasta).
 
 ## Uso
 
@@ -148,8 +147,8 @@ manda à placa, sem alterar nenhum deles, e copia para si:
    updater pode mexer em arquivos desconhecidos lá):
 
    ```sh
-   tar xzf rose-fsr-0.1.0-linux-x86_64.tar.gz
-   cd rose-fsr-0.1.0-linux-x86_64
+   tar xzf rose-fsr-0.1.1-linux-x86_64.tar.gz
+   cd rose-fsr-0.1.1-linux-x86_64
    ./rose-fsr-gui
    ```
 
@@ -171,8 +170,13 @@ ir para qualquer lugar (inclusive um pendrive). Os logs ficam em
 Sem a interface, pelo terminal (na pasta do jogo):
 
 ```sh
-ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.0-linux-x86_64/rose-fsr
+ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.1-linux-x86_64/rose-fsr
 ```
+
+Diagnóstico e depuração (dumps de quadros, cores de debug, trace) ficam só no
+terminal, por variáveis de ambiente: veja a tabela em
+[docs/TECNICO.md](docs/TECNICO.md#uso). Elas também valem abrindo a
+interface pelo terminal, que as repassa ao jogo.
 
 A interface está em português (Brasil e Portugal), inglês (EUA e Reino
 Unido), espanhol, italiano, japonês, tagalo, russo e chinês simplificado.
