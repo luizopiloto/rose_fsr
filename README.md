@@ -150,8 +150,8 @@ manda à placa, sem alterar nenhum deles, e copia para si:
    updater pode mexer em arquivos desconhecidos lá):
 
    ```sh
-   tar xzf rose-fsr-0.1.2-linux-x86_64.tar.gz
-   cd rose-fsr-0.1.2-linux-x86_64
+   tar xzf rose-fsr-0.1.3-linux-x86_64.tar.gz
+   cd rose-fsr-0.1.3-linux-x86_64
    ./rose-fsr-gui
    ```
 
@@ -175,7 +175,7 @@ ir para qualquer lugar (inclusive um pendrive). Os logs ficam em
 Sem a interface, pelo terminal (na pasta do jogo):
 
 ```sh
-ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.2-linux-x86_64/rose-fsr
+ROSE_FSR_MULT=2 ROSE_FSR_PRESENT_MODE=fifo ./rose-updater --exe /caminho/rose-fsr-0.1.3-linux-x86_64/rose-fsr
 ```
 
 Diagnóstico e depuração (dumps de quadros, cores de debug, trace) ficam só no
