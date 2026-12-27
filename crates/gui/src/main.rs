@@ -13,7 +13,7 @@ mod wl_icon;
 use eframe::egui;
 use i18n::{Lang, Tr, fill};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -157,7 +157,10 @@ struct App {
     /// Índice em `monitors`, ou None = valor manual.
     monitor: Option<usize>,
     manual_hz: f32,
-    child: Option<Child>,
+    /// Jogo aberto por nós: o PID do updater e como ele terminou (status
+    /// bruto do waitpid), se já terminou. O updater sai logo depois de abrir
+    /// o jogo; como a GUI é subreaper, o jogo passa a ser filho dela.
+    watch: Option<(i32, Option<i32>)>,
     status: Option<Status>,
     lang: Lang,
     /// Diálogo de pasta aberto (numa thread: a janela continua respondendo).
@@ -192,7 +195,7 @@ impl App {
                 .or((!monitors.is_empty()).then_some(0)),
             manual_hz: 60.0,
             monitors,
-            child: None,
+            watch: None,
             status: None,
             lang: Lang::from_env(),
             picker: None,
@@ -286,27 +289,43 @@ impl App {
             .map_or(self.manual_hz, |m| m.hz)
     }
 
+    /// Se o jogo ainda está aberto: há algum processo filho vivo (o updater,
+    /// ou o jogo que ele deixou órfão e veio parar aqui). Recolhe os que
+    /// terminaram; quando não sobra nenhum, mostra como o updater terminou.
     fn running(&mut self) -> bool {
-        let Some(c) = self.child.as_mut() else {
+        let Some((updater, updater_st)) = self.watch.as_mut() else {
             return false;
         };
-        match c.try_wait() {
-            Ok(None) => true,
-            Ok(Some(st)) => {
-                self.status = Some(match st.code() {
-                    Some(0) => Status::Closed,
-                    Some(c) => Status::Exit(c),
-                    None => Status::Signal,
-                });
-                self.child = None;
-                false
-            }
-            Err(e) => {
-                self.status = Some(Status::WatchErr(e.to_string()));
-                self.child = None;
-                false
+        loop {
+            let mut st = 0;
+            // SAFETY: waitpid só escreve no inteiro passado.
+            let pid = unsafe { libc::waitpid(-1, &mut st, libc::WNOHANG) };
+            if pid == *updater {
+                *updater_st = Some(st);
+            } else if pid > 0 {
+                // O jogo (ou outro processo aberto pelo updater).
+            } else if pid == 0 {
+                return true;
+            } else {
+                let err = std::io::Error::last_os_error();
+                match err.raw_os_error() {
+                    Some(libc::EINTR) => continue,
+                    Some(libc::ECHILD) => break,
+                    _ => {
+                        self.status = Some(Status::WatchErr(err.to_string()));
+                        self.watch = None;
+                        return false;
+                    }
+                }
             }
         }
+        self.status = Some(match *updater_st {
+            Some(st) if libc::WIFSIGNALED(st) => Status::Signal,
+            Some(st) if libc::WEXITSTATUS(st) != 0 => Status::Exit(libc::WEXITSTATUS(st)),
+            _ => Status::Closed,
+        });
+        self.watch = None;
+        false
     }
 
     /// Abre o seletor de pasta do sistema (xdg-desktop-portal).
@@ -365,7 +384,8 @@ impl App {
                     mult: self.mult,
                     pid: c.id(),
                 });
-                self.child = Some(c);
+                // Não esperamos pelo Child: running() recolhe com waitpid(-1).
+                self.watch = Some((c.id() as i32, None));
             }
             Err(e) => self.status = Some(Status::LaunchErr(updater, e.to_string())),
         }
@@ -617,6 +637,10 @@ impl eframe::App for App {
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 fn main() -> eframe::Result {
+    // O updater abre o jogo e sai; sem isto o jogo iria para o systemd e
+    // pareceria fechado. Assim ele vira nosso filho e dá para acompanhá-lo.
+    // SAFETY: prctl com argumentos inteiros, sem ponteiros.
+    unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ROSE FSR")

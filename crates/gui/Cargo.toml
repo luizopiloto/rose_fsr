@@ -20,3 +20,5 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 winit = { version = "0.30", default-features = false, features = ["wayland"] }
 raw-window-handle = "0.6"
+# Acompanhar o jogo depois que o updater sai (subreaper + waitpid).
+libc = "0.2"
